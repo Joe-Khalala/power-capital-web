@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Shield,
   CheckCircle2,
@@ -29,8 +29,97 @@ import {
   Send,
   ChevronRight,
   Download,
-  Printer
+  Printer,
+  Cloud,
+  CloudOff
 } from 'lucide-react';
+
+// ============================================================================
+// 0. SUPABASE SHARED CLOUD DATABASE CONFIGURATION (CROSS-DEVICE SYNC)
+// ============================================================================
+
+const SUPABASE_URL = 'https://ezthyijhwpeqmahuwqbs.supabase.co';
+
+const SUPABASE_ANON_KEY = 'sb_publishable_yDmogI2Rl5AtOIdJRexS5w_T1IpUzsg';
+
+const SUPABASE_TABLE = 'loan_applications';
+
+function getSupabaseHeaders() {
+  return {
+    apikey: SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+    'Content-Type': 'application/json',
+    Prefer: 'return=representation'
+  };
+}
+
+async function fetchSupabaseApplications() {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return null;
+  const response = await fetch(
+    `${SUPABASE_URL}/rest/v1/${SUPABASE_TABLE}?select=id,reference_number,status,submitted_at,updated_at,payload&order=submitted_at.desc`,
+    {
+      method: 'GET',
+      headers: getSupabaseHeaders()
+    }
+  );
+  if (!response.ok) {
+    throw new Error(`Supabase fetch failed (${response.status})`);
+  }
+  const rows = await response.json();
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .map(row => {
+      const payload = row?.payload || {};
+      return {
+        ...payload,
+        id: row.id || payload.id,
+        referenceNumber: row.reference_number || payload.referenceNumber,
+        status: row.status || payload.status || 'Application Received',
+        submittedAt: row.submitted_at || payload.submittedAt,
+        updatedAt: row.updated_at || payload.updatedAt
+      };
+    })
+    .filter(item => Boolean(item.id && item.referenceNumber));
+}
+
+async function upsertSupabaseApplication(application) {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !application?.id) return false;
+  const body = {
+    id: application.id,
+    reference_number: application.referenceNumber,
+    status: application.status || 'Application Received',
+    submitted_at: application.submittedAt || new Date().toISOString(),
+    updated_at: application.updatedAt || new Date().toISOString(),
+    payload: application
+  };
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/${SUPABASE_TABLE}?on_conflict=id`, {
+    method: 'POST',
+    headers: {
+      ...getSupabaseHeaders(),
+      Prefer: 'resolution=merge-duplicates,return=representation'
+    },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) {
+    throw new Error(`Supabase save failed (${response.status})`);
+  }
+  return true;
+}
+
+async function deleteSupabaseApplication(applicationId) {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !applicationId) return false;
+  const response = await fetch(
+    `${SUPABASE_URL}/rest/v1/${SUPABASE_TABLE}?id=eq.${encodeURIComponent(applicationId)}`,
+    {
+      method: 'DELETE',
+      headers: getSupabaseHeaders()
+    }
+  );
+  if (!response.ok) {
+    throw new Error(`Supabase delete failed (${response.status})`);
+  }
+  return true;
+}
 
 // ============================================================================
 // 1. CONSTANTS, SEED DATA & WORKFLOW CONFIGURATION
@@ -605,7 +694,6 @@ function openPrintableHardcopyForm({ personal, products, referenceNumber = '' })
   }, 250);
 }
 
-// Redact Ghana Card IDs, bank/MoMo numbers, and emails from error logs
 function sanitizeEmailErrorMessage(rawMessage = '') {
   return String(rawMessage || 'Email delivery failed')
     .replace(/GHA-[A-Z0-9-]+/gi, '[REDACTED_ID]')
@@ -706,7 +794,6 @@ function buildPowerCapitalHtmlEmail({ title, badgeText, bodyHtml }) {
 </html>`;
 }
 
-// Builds safe email specifications without exposing Ghana Card, bank accounts, MoMo numbers, or passwords
 function buildEmailMessageSpec({
   type,
   application,
@@ -1137,6 +1224,10 @@ export default function App() {
     }
   });
 
+  // Cloud Sync State
+  const [cloudSyncStatus, setCloudSyncStatus] = useState('syncing'); // 'syncing' | 'synced' | 'offline'
+  const [lastSyncedAt, setLastSyncedAt] = useState('');
+
   const [staffUsers, setStaffUsers] = useState(() => {
     try {
       const saved = localStorage.getItem('pc_staff_v1');
@@ -1178,6 +1269,51 @@ export default function App() {
     }
   });
 
+  const syncApplicationsFromCloud = useCallback(async () => {
+    if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+      setCloudSyncStatus('offline');
+      return;
+    }
+    setCloudSyncStatus('syncing');
+    try {
+      const cloudApps = await fetchSupabaseApplications();
+      if (Array.isArray(cloudApps)) {
+        setApplications(prev => {
+          const mapById = new Map();
+          prev.forEach(item => mapById.set(item.id, item));
+          cloudApps.forEach(item => {
+            const existing = mapById.get(item.id);
+            if (!existing) {
+              mapById.set(item.id, item);
+            } else {
+              const cloudTime = new Date(item.updatedAt || item.submittedAt || 0).getTime();
+              const localTime = new Date(existing.updatedAt || existing.submittedAt || 0).getTime();
+              if (cloudTime >= localTime) {
+                mapById.set(item.id, item);
+              }
+            }
+          });
+          return Array.from(mapById.values()).sort(
+            (a, b) => new Date(b.submittedAt || 0).getTime() - new Date(a.submittedAt || 0).getTime()
+          );
+        });
+        setCloudSyncStatus('synced');
+        setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      }
+    } catch {
+      setCloudSyncStatus('offline');
+    }
+  }, []);
+
+  // Load shared applications on mount and poll every 15 seconds so Abigail & Yaro see the exact same live list
+  useEffect(() => {
+    syncApplicationsFromCloud();
+    const interval = setInterval(() => {
+      syncApplicationsFromCloud();
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [syncApplicationsFromCloud]);
+
   useEffect(() => {
     try {
       localStorage.setItem('pc_products_v1', JSON.stringify(products));
@@ -1207,6 +1343,35 @@ export default function App() {
       localStorage.setItem('pc_settings_v1', JSON.stringify(companySettings));
     } catch {}
   }, [companySettings]);
+
+  // Loan Estimator State
+  const [calcProductId, setCalcProductId] = useState(INITIAL_PRODUCTS[0].id);
+  const [calcAmount, setCalcAmount] = useState(2000);
+  const [calcMonths, setCalcMonths] = useState(3);
+
+  const selectedCalcProduct = useMemo(
+    () => products.find(p => p.id === calcProductId) || products[0],
+    [products, calcProductId]
+  );
+
+  const calcSummary = useMemo(() => {
+    const amount = Math.max(0, Number(calcAmount || 0));
+    const months = Math.max(1, Number(calcMonths || 3));
+    const monthlyRate = Number(selectedCalcProduct?.monthlyRate ?? 5.0) / 100;
+    const feeRate = Number(selectedCalcProduct?.processingFeePercent ?? 1.0) / 100;
+    const totalInterest = amount * monthlyRate * months;
+    const processingFee = amount * feeRate;
+    const totalRepayment = amount + totalInterest;
+    const monthlyInstallment = totalRepayment / months;
+    return {
+      amount,
+      months,
+      totalInterest,
+      processingFee,
+      totalRepayment,
+      monthlyInstallment
+    };
+  }, [calcAmount, calcMonths, selectedCalcProduct]);
 
   // Multi-Step Loan Application Form State
   const [applyStep, setApplyStep] = useState(1);
@@ -1421,13 +1586,13 @@ export default function App() {
         error: ''
       };
 
-      setApplications(prev =>
-        prev.map(item =>
-          item.id === application.id
-            ? { ...item, emailDeliveries: [sentRecord, ...(item.emailDeliveries || [])] }
-            : item
-        )
-      );
+      const nextApp = {
+        ...application,
+        emailDeliveries: [sentRecord, ...(application.emailDeliveries || [])]
+      };
+
+      setApplications(prev => prev.map(item => (item.id === application.id ? nextApp : item)));
+      upsertSupabaseApplication(nextApp).catch(() => {});
 
       appendAuditLog(
         actor,
@@ -1444,13 +1609,13 @@ export default function App() {
         error: safeError
       };
 
-      setApplications(prev =>
-        prev.map(item =>
-          item.id === application.id
-            ? { ...item, emailDeliveries: [failedRecord, ...(item.emailDeliveries || [])] }
-            : item
-        )
-      );
+      const nextApp = {
+        ...application,
+        emailDeliveries: [failedRecord, ...(application.emailDeliveries || [])]
+      };
+
+      setApplications(prev => prev.map(item => (item.id === application.id ? nextApp : item)));
+      upsertSupabaseApplication(nextApp).catch(() => {});
 
       appendAuditLog(
         actor,
@@ -1601,6 +1766,15 @@ export default function App() {
     };
 
     setApplications(prev => [newApplication, ...prev]);
+    upsertSupabaseApplication(newApplication)
+      .then(() => {
+        setCloudSyncStatus('synced');
+        setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      })
+      .catch(() => {
+        setCloudSyncStatus('offline');
+      });
+
     appendAuditLog('Applicant Portal', 'NEW_APPLICATION', refNumber, `Saved new loan application (${chosenProduct.name}).`);
     setSubmittedRef(refNumber);
     setIsSubmittingApp(false);
@@ -1641,6 +1815,7 @@ export default function App() {
     setCurrentStaff(matched);
     setStaffLoginError('');
     setStaffLoginPassword('');
+    syncApplicationsFromCloud();
     appendAuditLog(`${matched.name} (${matched.role})`, 'STAFF_LOGIN', matched.email, 'Signed into Staff Portal.');
   }
 
@@ -1676,6 +1851,7 @@ export default function App() {
     };
 
     setApplications(prev => prev.map(a => (a.id === appId ? updatedApp : a)));
+    upsertSupabaseApplication(updatedApp).catch(() => {});
     appendAuditLog(actorLabel, 'STATUS_UPDATE', targetApp.referenceNumber, `Updated status to ${newStatus}.`);
     setAppActionBanner(`Status updated to "${newStatus}" for ${targetApp.referenceNumber}.`);
 
@@ -1813,11 +1989,18 @@ export default function App() {
     setAppActionBanner(`Updated unique password for ${targetMember.name}.`);
   }
 
-  function handleTrackLookup(e) {
+  async function handleTrackLookup(e) {
     e.preventDefault();
     const refNorm = trackRefInput.trim().toUpperCase();
     const phoneDigits = trackPhoneInput.replace(/\D/g, '');
-    const found = applications.find(
+    let sourceApps = applications;
+    try {
+      const freshApps = await fetchSupabaseApplications();
+      if (Array.isArray(freshApps) && freshApps.length > 0) {
+        sourceApps = freshApps;
+      }
+    } catch {}
+    const found = sourceApps.find(
       a =>
         !a.archived &&
         a.referenceNumber.toUpperCase() === refNorm &&
@@ -1864,18 +2047,15 @@ export default function App() {
       deadlineDate: deadlineDateDraft || ''
     };
 
-    setApplications(prev =>
-      prev.map(item =>
-        item.id === appId
-          ? {
-              ...item,
-              repaymentLedger: updatedLedger,
-              status: fullPaymentDoneDraft && item.status === 'Disbursed' ? 'Completed' : item.status,
-              updatedAt: nowIso
-            }
-          : item
-      )
-    );
+    const nextApp = {
+      ...targetApp,
+      repaymentLedger: updatedLedger,
+      status: fullPaymentDoneDraft && targetApp.status === 'Disbursed' ? 'Completed' : targetApp.status,
+      updatedAt: nowIso
+    };
+
+    setApplications(prev => prev.map(item => (item.id === appId ? nextApp : item)));
+    upsertSupabaseApplication(nextApp).catch(() => {});
 
     appendAuditLog(
       actorLabel,
@@ -1896,6 +2076,7 @@ export default function App() {
     const remainingList = applications.filter(item => item.id !== appId);
 
     setApplications(remainingList);
+    deleteSupabaseApplication(appId).catch(() => {});
     if (trackedApp?.id === appId) {
       setTrackedApp(null);
     }
@@ -1957,6 +2138,7 @@ export default function App() {
                 onClick={() => {
                   setRoute(nav.id);
                   if (nav.id === 'apply') setSubmittedRef('');
+                  if (nav.id === 'staff') syncApplicationsFromCloud();
                 }}
                 className={`px-3 py-2 rounded-lg text-xs font-bold transition ${
                   route === nav.id
@@ -2041,6 +2223,92 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Interactive Repayment Estimator Section */}
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12">
+            <div className="bg-[#121212] border border-[#D4AF37]/30 rounded-2xl p-6 sm:p-8 grid lg:grid-cols-12 gap-6 items-center">
+              <div className="lg:col-span-7 space-y-4">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
+                  <Calculator className="w-4 h-4" /> Interactive Loan Estimator
+                </div>
+                <h2 className="text-xl sm:text-2xl font-extrabold text-white">Preview Your Monthly Repayment</h2>
+                <p className="text-xs text-gray-400">
+                  Select a loan facility and enter a principal amount to estimate interest, processing fee, and monthly installment.
+                </p>
+
+                <div className="grid sm:grid-cols-3 gap-3 pt-1">
+                  <FormSelect
+                    label="Loan Facility"
+                    value={calcProductId}
+                    onChange={val => {
+                      setCalcProductId(val);
+                      const prod = products.find(p => p.id === val);
+                      if (prod) {
+                        setCalcAmount(prev => {
+                          const num = Number(prev || prod.minAmount);
+                          return Math.min(prod.maxAmount, Math.max(prod.minAmount, num));
+                        });
+                        setCalcMonths(prod.minMonths || 3);
+                      }
+                    }}
+                    options={products.map(p => ({ value: p.id, label: p.name }))}
+                  />
+                  <FormInput
+                    label="Principal Amount (GHS)"
+                    type="number"
+                    min={selectedCalcProduct?.minAmount || 500}
+                    max={selectedCalcProduct?.maxAmount || 10000}
+                    value={calcAmount}
+                    onChange={setCalcAmount}
+                  />
+                  <FormSelect
+                    label="Tenor (Months)"
+                    value={String(calcMonths)}
+                    onChange={val => setCalcMonths(Number(val))}
+                    options={[{ value: '3', label: '3 Months (Fixed)' }]}
+                  />
+                </div>
+              </div>
+
+              <div className="lg:col-span-5 bg-black/55 border border-white/10 rounded-xl p-5 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between text-gray-300">
+                  <span>Estimated Monthly Installment</span>
+                  <strong className="text-lg font-black text-[#D4AF37]">{formatGHS(calcSummary.monthlyInstallment)}</strong>
+                </div>
+                <div className="flex items-center justify-between text-gray-400">
+                  <span>
+                    Total Interest ({selectedCalcProduct?.monthlyRate || 5}% / mo &times; {calcSummary.months} mos)
+                  </span>
+                  <span className="text-white font-semibold">{formatGHS(calcSummary.totalInterest)}</span>
+                </div>
+                <div className="flex items-center justify-between text-gray-400">
+                  <span>One-Time Processing Fee ({selectedCalcProduct?.processingFeePercent || 1}%)</span>
+                  <span className="text-white font-semibold">{formatGHS(calcSummary.processingFee)}</span>
+                </div>
+                <div className="flex items-center justify-between text-gray-300 pt-2 border-t border-white/10">
+                  <span>Total Repayable Amount</span>
+                  <strong className="text-white font-bold">{formatGHS(calcSummary.totalRepayment)}</strong>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormLoan(prev => ({
+                      ...prev,
+                      productId: selectedCalcProduct.id,
+                      amount: String(calcSummary.amount),
+                      repaymentPeriod: String(calcSummary.months)
+                    }));
+                    setSubmittedRef('');
+                    setApplyStep(1);
+                    setRoute('apply');
+                  }}
+                  className="w-full mt-2 py-2.5 rounded-lg bg-gradient-to-r from-[#D4AF37] to-[#B5891B] text-black font-extrabold text-xs hover:brightness-110 transition"
+                >
+                  Apply With This Estimate
+                </button>
               </div>
             </div>
           </section>
@@ -2653,20 +2921,43 @@ export default function App() {
             )}
 
             {trackedApp && (
-              <div className="bg-black/50 border border-white/10 rounded-xl p-5 space-y-3 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-[#D4AF37] text-sm">{trackedApp.referenceNumber}</span>
+              <div className="bg-black/50 border border-white/10 rounded-xl p-5 space-y-4 text-xs">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
+                  <div>
+                    <span className="font-bold text-[#D4AF37] text-sm">{trackedApp.referenceNumber}</span>
+                    <div className="text-[11px] text-gray-400 mt-0.5">
+                      Submitted {formatSubmissionDate(trackedApp.submittedAt)} &bull; Last updated {formatSubmissionDate(trackedApp.updatedAt)}
+                    </div>
+                  </div>
                   <span className={`px-3 py-1 rounded-full font-bold ${getStatusBadgeClass(trackedApp.status)}`}>
                     {trackedApp.status}
                   </span>
                 </div>
-                <div className="text-gray-300">
-                  <strong>Applicant:</strong> {trackedApp.personal?.fullName} &bull; <strong>Facility:</strong>{' '}
-                  {trackedApp.loan?.productName} ({formatGHS(trackedApp.loan?.amount)})
+                <div className="grid sm:grid-cols-2 gap-2.5 text-gray-300">
+                  <div><strong>Applicant:</strong> {trackedApp.personal?.fullName}</div>
+                  <div><strong>Facility:</strong> {trackedApp.loan?.productName}</div>
+                  <div><strong>Requested Amount:</strong> <span className="text-[#D4AF37] font-bold">{formatGHS(trackedApp.loan?.amount)}</span></div>
+                  <div><strong>Tenor:</strong> {trackedApp.loan?.repaymentPeriod || 3} Months</div>
                 </div>
                 <div className="bg-white/[0.03] border border-white/10 rounded-lg p-3 text-gray-200">
                   <strong>Next Steps:</strong> {getStatusNextSteps(trackedApp.status, trackedApp.publicNote)}
                 </div>
+                {(trackedApp.history || []).length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#F5D77F]">Status Timeline</div>
+                    <div className="space-y-1.5">
+                      {(trackedApp.history || []).map(h => (
+                        <div key={h.id} className="flex items-center justify-between bg-white/[0.02] border border-white/10 rounded-lg px-3 py-2 text-[11px]">
+                          <div>
+                            <strong className="text-white">{h.to}</strong>
+                            {h.note ? <span className="text-gray-400"> — {h.note}</span> : null}
+                          </div>
+                          <span className="text-gray-400 shrink-0">{formatSubmissionDate(h.at)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2770,6 +3061,29 @@ export default function App() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={syncApplicationsFromCloud}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition ${
+                      cloudSyncStatus === 'synced'
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
+                        : cloudSyncStatus === 'syncing'
+                        ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                        : 'bg-red-500/10 border-red-500/30 text-red-300 hover:bg-red-500/20'
+                    }`}
+                    title="Sync shared cloud applications across all staff devices"
+                  >
+                    {cloudSyncStatus === 'offline' ? (
+                      <CloudOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Cloud className="w-3.5 h-3.5" />
+                    )}
+                    {cloudSyncStatus === 'synced'
+                      ? `Cloud Synced${lastSyncedAt ? ` (${lastSyncedAt})` : ''}`
+                      : cloudSyncStatus === 'syncing'
+                      ? 'Syncing...'
+                      : 'Retry Cloud Sync'}
+                  </button>
                   <span className="text-xs text-gray-300 bg-white/5 px-3 py-1.5 rounded-lg">
                     Signed in as <strong className="text-white">{currentStaff.name}</strong>
                   </span>
