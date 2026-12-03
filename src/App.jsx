@@ -1278,6 +1278,31 @@ export default function App() {
     try {
       const cloudApps = await fetchSupabaseApplications();
       if (Array.isArray(cloudApps)) {
+        const cloudById = new Map();
+        cloudApps.forEach(item => cloudById.set(item.id, item));
+
+        // Read local browser applications so any local-only records on Yaro's or Abigail's device get pushed up to Supabase
+        let localSnapshot = [];
+        try {
+          const rawLocal = localStorage.getItem('pc_applications_v1');
+          localSnapshot = rawLocal ? JSON.parse(rawLocal) : INITIAL_APPLICATIONS;
+        } catch {
+          localSnapshot = INITIAL_APPLICATIONS;
+        }
+
+        const missingInCloud = localSnapshot.filter(localItem => {
+          if (!localItem?.id || !localItem?.referenceNumber) return false;
+          const cloudMatch = cloudById.get(localItem.id);
+          if (!cloudMatch) return true;
+          const localTime = new Date(localItem.updatedAt || localItem.submittedAt || 0).getTime();
+          const cloudTime = new Date(cloudMatch.updatedAt || cloudMatch.submittedAt || 0).getTime();
+          return localTime > cloudTime;
+        });
+
+        if (missingInCloud.length > 0) {
+          await Promise.allSettled(missingInCloud.map(item => upsertSupabaseApplication(item)));
+        }
+
         setApplications(prev => {
           const mapById = new Map();
           prev.forEach(item => mapById.set(item.id, item));
