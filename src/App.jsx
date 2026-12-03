@@ -41,7 +41,8 @@ import {
 const SUPABASE_URL = 'https://ezthyijhwpeqmahuwqbs.supabase.co';
 
 // Paste your copied Supabase "anon public" JWT key (starts with eyJhbGciOiJIUzI1NiIs...) here
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6dGh5aWpod3BlcW1haHV3cWJzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMDUyNzUsImV4cCI6MjExMTc4MTI3NX0.a0_vPZBIs5saVdluPqcYE4LCQtv-Dmv2wz5XTg2whQQ
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6dGh5aWpod3BlcW1haHV3cWJzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMDUyNzUsImV4cCI6MjExMTc4MTI3NX0.a0_vPZBIs5saVdluPqcYE4LCQtv-Dmv2wz5XTg2whQQ';
+
 const SUPABASE_TABLE = 'loan_applications';
 
 function isSupabaseConfigured() {
@@ -602,11 +603,15 @@ function buildHardcopyFormHtml({ personal, products, referenceNumber = '' }) {
       <h2>Section B: Applicant Personal Information</h2>
       <div class="grid-2">
         <div class="field"><span class="label">Full Legal Name:</span> <span class="val">${escapeHtml(personal?.fullName)}</span></div>
+        <div class="field"><span class="label">Gender:</span> <span class="val"></span></div>
+        <div class="field"><span class="label">Date of Birth:</span> <span class="val"></span></div>
+        <div class="field"><span class="label">Marital Status:</span> <span class="val"></span></div>
         <div class="field"><span class="label">Ghana Card No.:</span> <span class="val">${escapeHtml(personal?.ghanaCard)}</span></div>
         <div class="field"><span class="label">Phone Number:</span> <span class="val">${escapeHtml(personal?.phone)}</span></div>
         <div class="field"><span class="label">Email Address:</span> <span class="val">${escapeHtml(personal?.email)}</span></div>
+        <div class="field"><span class="label">Residential Address:</span> <span class="val"></span></div>
         <div class="field"><span class="label">Region:</span> <span class="val"></span></div>
-        <div class="field"><span class="label">City / Town:</span> <span class="val">${escapeHtml(personal?.town)}</span></div>
+        <div class="field"><span class="label">City / Town:</span> <span class="val"></span></div>
       </div>
 
       <h2>Section C: Employment & Income Details</h2>
@@ -2009,7 +2014,13 @@ export default function App() {
     const targetMember = staffUsers.find(u => u.id === staffId);
     if (!targetMember) return;
 
-    if (targetMember.id === currentStaff.id) {
+    const isCurrentSessionAccount =
+      targetMember.id === currentStaff.id ||
+      (targetMember.email &&
+        currentStaff.email &&
+        targetMember.email.toLowerCase() === currentStaff.email.toLowerCase());
+
+    if (isCurrentSessionAccount) {
       setAppActionBanner('You cannot delete your own currently signed-in administrator account.');
       setConfirmDeleteStaffId('');
       return;
@@ -3603,7 +3614,11 @@ export default function App() {
                   <div className="lg:col-span-7 bg-[#121212] border border-white/10 rounded-2xl p-5 space-y-3">
                     <h2 className="text-sm font-bold text-white">Staff & Administrator Accounts (Unique Passwords)</h2>
                     {staffUsers.map(u => {
-                      const isSelf = u.id === currentStaff?.id;
+                      const isSelf =
+                        u.id === currentStaff?.id ||
+                        (u.email &&
+                          currentStaff?.email &&
+                          u.email.toLowerCase() === currentStaff.email.toLowerCase());
                       const isConfirmingDelete = confirmDeleteStaffId === u.id;
                       return (
                         <div key={u.id} className="bg-black/40 border border-white/10 rounded-lg p-3.5 text-xs space-y-2.5">
