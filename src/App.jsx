@@ -40,7 +40,7 @@ import {
 
 const SUPABASE_URL = 'https://ezthyijhwpeqmahuwqbs.supabase.co';
 
-const SUPABASE_ANON_KEY = 'sb_publishable_yDmogI2Rl5AtOIdJRexS5w_T1IpUzsg';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6dGh5aWpod3BlcW1haHV3cWJzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMDUyNzUsImV4cCI6MjExMTc4MTI3NX0.a0_vPZBIs5saVdluPqcYE4LCQtv-Dmv2wz5XTg2whQQ';
 
 const SUPABASE_TABLE = 'loan_applications';
 
