@@ -40,9 +40,17 @@ import {
 
 const SUPABASE_URL = 'https://ezthyijhwpeqmahuwqbs.supabase.co';
 
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6dGh5aWpod3BlcW1haHV3cWJzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMDUyNzUsImV4cCI6MjExMTc4MTI3NX0.a0_vPZBIs5saVdluPqcYE4LCQtv-Dmv2wz5XTg2whQQ';
-
+// Paste your copied Supabase "anon public" JWT key (starts with eyJhbGciOiJIUzI1NiIs...) here
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6dGh5aWpod3BlcW1haHV3cWJzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMDUyNzUsImV4cCI6MjExMTc4MTI3NX0.a0_vPZBIs5saVdluPqcYE4LCQtv-Dmv2wz5XTg2whQQ
 const SUPABASE_TABLE = 'loan_applications';
+
+function isSupabaseConfigured() {
+  return (
+    Boolean(SUPABASE_URL) &&
+    Boolean(SUPABASE_ANON_KEY) &&
+    !SUPABASE_ANON_KEY.includes('PASTE_YOUR_SUPABASE_ANON_PUBLIC_JWT_KEY_HERE')
+  );
+}
 
 function getSupabaseHeaders() {
   return {
@@ -54,7 +62,7 @@ function getSupabaseHeaders() {
 }
 
 async function fetchSupabaseApplications() {
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return null;
+  if (!isSupabaseConfigured()) return null;
   const response = await fetch(
     `${SUPABASE_URL}/rest/v1/${SUPABASE_TABLE}?select=id,reference_number,status,submitted_at,updated_at,payload&order=submitted_at.desc`,
     {
@@ -83,7 +91,7 @@ async function fetchSupabaseApplications() {
 }
 
 async function upsertSupabaseApplication(application) {
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !application?.id) return false;
+  if (!isSupabaseConfigured() || !application?.id) return false;
   const body = {
     id: application.id,
     reference_number: application.referenceNumber,
@@ -107,7 +115,7 @@ async function upsertSupabaseApplication(application) {
 }
 
 async function deleteSupabaseApplication(applicationId) {
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !applicationId) return false;
+  if (!isSupabaseConfigured() || !applicationId) return false;
   const response = await fetch(
     `${SUPABASE_URL}/rest/v1/${SUPABASE_TABLE}?id=eq.${encodeURIComponent(applicationId)}`,
     {
@@ -597,7 +605,7 @@ function buildHardcopyFormHtml({ personal, products, referenceNumber = '' }) {
         <div class="field"><span class="label">Ghana Card No.:</span> <span class="val">${escapeHtml(personal?.ghanaCard)}</span></div>
         <div class="field"><span class="label">Phone Number:</span> <span class="val">${escapeHtml(personal?.phone)}</span></div>
         <div class="field"><span class="label">Email Address:</span> <span class="val">${escapeHtml(personal?.email)}</span></div>
-        <div class="field"><span class="label">Region:</span> <span class="val">${escapeHtml(personal?.region)}</span></div>
+        <div class="field"><span class="label">Region:</span> <span class="val"></span></div>
         <div class="field"><span class="label">City / Town:</span> <span class="val">${escapeHtml(personal?.town)}</span></div>
       </div>
 
@@ -1094,6 +1102,8 @@ function BrandMark({ size = 'md' }) {
             <stop offset="100%" stopColor="#6E4B04" />
           </linearGradient>
         </defs>
+
+        {/* Outer Gold Crescent Arc Sweeping Around Left of P */}
         <path
           d="M37 8C20.5 8 10 19.5 10 33.5C10 47.2 20.8 56.5 36.5 55.8C24.5 53.6 16.5 44.8 16.5 33.5C16.5 21.8 24.8 12.2 37 8Z"
           fill="url(#pcGoldMain)"
@@ -1224,7 +1234,6 @@ export default function App() {
     }
   });
 
-  // Cloud Sync State
   const [cloudSyncStatus, setCloudSyncStatus] = useState('syncing'); // 'syncing' | 'synced' | 'offline'
   const [lastSyncedAt, setLastSyncedAt] = useState('');
 
@@ -1270,7 +1279,7 @@ export default function App() {
   });
 
   const syncApplicationsFromCloud = useCallback(async () => {
-    if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    if (!isSupabaseConfigured()) {
       setCloudSyncStatus('offline');
       return;
     }
@@ -1281,7 +1290,6 @@ export default function App() {
         const cloudById = new Map();
         cloudApps.forEach(item => cloudById.set(item.id, item));
 
-        // Read local browser applications so any local-only records on Yaro's or Abigail's device get pushed up to Supabase
         let localSnapshot = [];
         try {
           const rawLocal = localStorage.getItem('pc_applications_v1');
@@ -1330,7 +1338,6 @@ export default function App() {
     }
   }, []);
 
-  // Load shared applications on mount and poll every 15 seconds so Abigail & Yaro see the exact same live list
   useEffect(() => {
     syncApplicationsFromCloud();
     const interval = setInterval(() => {
@@ -1369,7 +1376,6 @@ export default function App() {
     } catch {}
   }, [companySettings]);
 
-  // Loan Estimator State
   const [calcProductId, setCalcProductId] = useState(INITIAL_PRODUCTS[0].id);
   const [calcAmount, setCalcAmount] = useState(2000);
   const [calcMonths, setCalcMonths] = useState(3);
@@ -1398,7 +1404,6 @@ export default function App() {
     };
   }, [calcAmount, calcMonths, selectedCalcProduct]);
 
-  // Multi-Step Loan Application Form State
   const [applyStep, setApplyStep] = useState(1);
   const [applyErrors, setApplyErrors] = useState({});
   const [submittedRef, setSubmittedRef] = useState('');
@@ -1459,13 +1464,11 @@ export default function App() {
     noGuaranteeUnderstood: false
   });
 
-  // Application Tracker State
   const [trackRefInput, setTrackRefInput] = useState('');
   const [trackPhoneInput, setTrackPhoneInput] = useState('');
   const [trackedApp, setTrackedApp] = useState(null);
   const [trackError, setTrackError] = useState('');
 
-  // Staff Portal State
   const [currentStaff, setCurrentStaff] = useState(null);
   const [staffLoginEmail, setStaffLoginEmail] = useState('');
   const [staffLoginPassword, setStaffLoginPassword] = useState('');
@@ -1481,19 +1484,18 @@ export default function App() {
   const [appActionBanner, setAppActionBanner] = useState('');
   const [emailTestStatus, setEmailTestStatus] = useState(null);
 
-  // Repayment & Applicant Ledger State
   const [paidAmountDraft, setPaidAmountDraft] = useState('0');
   const [remainingBalanceDraft, setRemainingBalanceDraft] = useState('0');
   const [fullPaymentDoneDraft, setFullPaymentDoneDraft] = useState(false);
   const [deadlineDateDraft, setDeadlineDateDraft] = useState('');
   const [confirmDeleteAppId, setConfirmDeleteAppId] = useState('');
 
-  // Add Staff Form State
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffEmail, setNewStaffEmail] = useState('');
   const [newStaffRole, setNewStaffRole] = useState('Credit Officer');
   const [newStaffPassword, setNewStaffPassword] = useState('');
   const [passwordResetDrafts, setPasswordResetDrafts] = useState({});
+  const [confirmDeleteStaffId, setConfirmDeleteStaffId] = useState('');
 
   const canUpdateStatus = Boolean(currentStaff);
   const canManageStaff = currentStaff?.role === 'Administrator';
@@ -1535,10 +1537,6 @@ export default function App() {
       disbursedAmount
     };
   }, [applications]);
-
-  // ============================================================================
-  // 5. AUDIT LOGGING & AUTOMATED EMAIL ORCHESTRATION (WITH DEDUP & RETRY)
-  // ============================================================================
 
   function appendAuditLog(actor, action, target, details) {
     setAuditLogs(prev => [
@@ -1676,10 +1674,6 @@ export default function App() {
       setAppActionBanner(`Retry failed: ${outcome.error}`);
     }
   }
-
-  // ============================================================================
-  // 6. LOAN APPLICATION WIZARD HANDLERS
-  // ============================================================================
 
   function validateApplyStep(step) {
     const errs = {};
@@ -1822,10 +1816,6 @@ export default function App() {
       });
     }
   }
-
-  // ============================================================================
-  // 7. STAFF ACTIONS (STATUS UPDATE, ADDITIONAL INFO, CONFIG, TEST EMAIL)
-  // ============================================================================
 
   function handleStaffLoginSubmit(e) {
     e.preventDefault();
@@ -2014,6 +2004,35 @@ export default function App() {
     setAppActionBanner(`Updated unique password for ${targetMember.name}.`);
   }
 
+  function handleDeleteStaffMember(staffId) {
+    if (!currentStaff || currentStaff.role !== 'Administrator') return;
+    const targetMember = staffUsers.find(u => u.id === staffId);
+    if (!targetMember) return;
+
+    if (targetMember.id === currentStaff.id) {
+      setAppActionBanner('You cannot delete your own currently signed-in administrator account.');
+      setConfirmDeleteStaffId('');
+      return;
+    }
+
+    const activeAdmins = staffUsers.filter(u => u.active && u.role === 'Administrator');
+    if (targetMember.role === 'Administrator' && activeAdmins.length <= 1) {
+      setAppActionBanner('At least one active Administrator account must remain in the system.');
+      setConfirmDeleteStaffId('');
+      return;
+    }
+
+    setStaffUsers(prev => prev.filter(u => u.id !== staffId));
+    setConfirmDeleteStaffId('');
+    appendAuditLog(
+      `${currentStaff.name} (${currentStaff.role})`,
+      'STAFF_DELETED',
+      targetMember.email,
+      `Deleted ${targetMember.role} account for ${targetMember.name}.`
+    );
+    setAppActionBanner(`Deleted ${targetMember.role} account for ${targetMember.name} (${targetMember.email}).`);
+  }
+
   async function handleTrackLookup(e) {
     e.preventDefault();
     const refNorm = trackRefInput.trim().toUpperCase();
@@ -2126,13 +2145,8 @@ export default function App() {
     setAppActionBanner(`Deleted applicant ${targetApp.personal?.fullName || ''} (${targetApp.referenceNumber}).`);
   }
 
-  // ============================================================================
-  // 8. RENDER
-  // ============================================================================
-
   return (
     <div className="min-h-screen flex flex-col bg-[#070707] text-white font-sans">
-      {/* ==================== TOP NAVIGATION ==================== */}
       <header className="sticky top-0 z-40 bg-[#050505]/95 backdrop-blur border-b border-[#D4AF37]/25">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <button
@@ -2178,10 +2192,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* ==================== HOME VIEW ==================== */}
       {route === 'home' && (
         <main className="flex-1">
-          {/* Hero Section */}
           <section className="relative overflow-hidden border-b border-white/10 bg-gradient-to-b from-[#0E0B04] via-[#070707] to-[#070707]">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 grid lg:grid-cols-12 gap-10 items-center">
               <div className="lg:col-span-7 space-y-5">
@@ -2252,7 +2264,6 @@ export default function App() {
             </div>
           </section>
 
-          {/* Interactive Repayment Estimator Section */}
           <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12">
             <div className="bg-[#121212] border border-[#D4AF37]/30 rounded-2xl p-6 sm:p-8 grid lg:grid-cols-12 gap-6 items-center">
               <div className="lg:col-span-7 space-y-4">
@@ -2338,7 +2349,6 @@ export default function App() {
             </div>
           </section>
 
-          {/* Loan Products Section */}
           <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-8">
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-[#D4AF37]">Loan Solutions</div>
@@ -2392,7 +2402,6 @@ export default function App() {
         </main>
       )}
 
-      {/* ==================== MULTI-STEP LOAN APPLICATION WIZARD ==================== */}
       {route === 'apply' && (
         <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-10">
           <div className="bg-white text-gray-900 border-2 border-[#D4AF37] rounded-2xl p-6 sm:p-8 shadow-2xl">
@@ -2487,7 +2496,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Step Indicators */}
                 <div className="grid grid-cols-5 gap-1.5">
                   {['1. Personal', '2. Income', '3. Facility', '4. Payout & Guarantor', '5. Review'].map((lbl, idx) => {
                     const stepNum = idx + 1;
@@ -2510,7 +2518,6 @@ export default function App() {
                   })}
                 </div>
 
-                {/* Step 1: Personal Details */}
                 {applyStep === 1 && (
                   <div className="grid sm:grid-cols-2 gap-4">
                     <FormInput
@@ -2568,7 +2575,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Step 2: Employment & Income */}
                 {applyStep === 2 && (
                   <div className="grid sm:grid-cols-2 gap-4">
                     <FormSelect
@@ -2624,7 +2630,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Step 3: Loan Details */}
                 {applyStep === 3 && (
                   <div className="grid sm:grid-cols-2 gap-4">
                     <FormSelect
@@ -2663,7 +2668,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Step 4: Disbursement Method & Guarantor */}
                 {applyStep === 4 && (
                   <div className="space-y-6">
                     <div className="space-y-4">
@@ -2795,7 +2799,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Step 5: Review & Declarations */}
                 {applyStep === 5 && (
                   <div className="space-y-4">
                     <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 text-xs space-y-1.5">
@@ -2861,7 +2864,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Navigation Controls */}
                 <div className="flex items-center justify-between pt-4 border-t border-gray-200">
                   {applyStep > 1 ? (
                     <button
@@ -2902,7 +2904,6 @@ export default function App() {
         </main>
       )}
 
-      {/* ==================== APPLICATION TRACKER VIEW ==================== */}
       {route === 'track' && (
         <main className="flex-1 max-w-2xl w-full mx-auto px-4 sm:px-6 py-12 space-y-6">
           <div className="bg-[#121212] border border-[#D4AF37]/30 rounded-2xl p-6 sm:p-8 space-y-5">
@@ -2989,7 +2990,6 @@ export default function App() {
         </main>
       )}
 
-      {/* ==================== STAFF & OPERATIONS PORTAL ==================== */}
       {route === 'staff' && (
         <main className="flex-1 bg-[#070707] text-white">
           {!currentStaff ? (
@@ -3071,7 +3071,6 @@ export default function App() {
             </div>
           ) : (
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-              {/* Staff Header */}
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-white/10">
                 <div className="flex items-center gap-3">
                   <BrandMark size="md" />
@@ -3122,7 +3121,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Staff Navigation Tabs */}
               <div className="flex flex-wrap gap-2 py-4 border-b border-white/10">
                 {[
                   { id: 'overview', label: 'Overview & KPIs', icon: LayoutDashboard },
@@ -3161,7 +3159,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* OVERVIEW TAB */}
               {staffTab === 'overview' && (
                 <div className="py-6 grid grid-cols-2 lg:grid-cols-4 gap-4">
                   <div className="bg-[#121212] border border-white/10 rounded-xl p-4">
@@ -3183,7 +3180,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* APPLICATIONS TAB */}
               {staffTab === 'applications' && (
                 <div className="py-6 space-y-4">
                   <div className="flex flex-col sm:flex-row gap-3 justify-between">
@@ -3316,7 +3312,6 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* Complete Applicant Application Details */}
                           <div className="grid sm:grid-cols-2 gap-3 text-xs bg-white/[0.02] p-4 rounded-xl border border-white/10">
                             <div className="bg-black/40 border border-white/10 rounded-xl p-3.5 space-y-1.5">
                               <div className="text-[11px] font-bold uppercase tracking-wider text-[#F5D77F]">
@@ -3389,7 +3384,6 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* Applicant Payment & Deadline Tracker */}
                           <div className="bg-white/[0.03] border border-[#D4AF37]/30 rounded-xl p-4 space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="text-xs font-bold text-[#F5D77F] uppercase tracking-wider">
@@ -3537,7 +3531,6 @@ export default function App() {
                             </div>
                           )}
 
-                          {/* Email Delivery Log & Retry Mechanism */}
                           <div className="bg-white/[0.02] border border-white/10 rounded-xl p-4 space-y-2.5">
                             <div className="flex items-center justify-between">
                               <div className="text-xs font-bold text-white flex items-center gap-1.5">
@@ -3590,7 +3583,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* LOAN PRODUCTS TAB */}
               {staffTab === 'products' && (
                 <div className="py-6 grid sm:grid-cols-2 gap-4">
                   {products.map(p => (
@@ -3606,38 +3598,80 @@ export default function App() {
                 </div>
               )}
 
-              {/* STAFF & ROLES TAB */}
               {staffTab === 'staff' && canManageStaff && (
                 <div className="py-6 grid lg:grid-cols-12 gap-6">
                   <div className="lg:col-span-7 bg-[#121212] border border-white/10 rounded-2xl p-5 space-y-3">
                     <h2 className="text-sm font-bold text-white">Staff & Administrator Accounts (Unique Passwords)</h2>
-                    {staffUsers.map(u => (
-                      <div key={u.id} className="bg-black/40 border border-white/10 rounded-lg p-3.5 text-xs space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <div className="font-bold text-white">{u.name}</div>
-                            <div className="text-gray-400">{u.email}</div>
+                    {staffUsers.map(u => {
+                      const isSelf = u.id === currentStaff?.id;
+                      const isConfirmingDelete = confirmDeleteStaffId === u.id;
+                      return (
+                        <div key={u.id} className="bg-black/40 border border-white/10 rounded-lg p-3.5 text-xs space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="font-bold text-white flex items-center gap-2">
+                                <span>{u.name}</span>
+                                {isSelf && (
+                                  <span className="text-[10px] px-2 py-0.5 rounded bg-white/10 text-gray-300 font-normal">
+                                    Current Session
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-gray-400">{u.email}</div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="px-2.5 py-1 rounded bg-[#D4AF37]/15 text-[#F5D77F] font-semibold">
+                                {u.role}
+                              </span>
+                              {!isSelf && (
+                                isConfirmingDelete ? (
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteStaffMember(u.id)}
+                                      className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold"
+                                    >
+                                      Confirm Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteStaffId('')}
+                                      className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-gray-300 text-xs"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteStaffId(u.id)}
+                                    className="px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 text-xs font-bold"
+                                  >
+                                    Delete
+                                  </button>
+                                )
+                              )}
+                            </div>
                           </div>
-                          <span className="px-2.5 py-1 rounded bg-[#D4AF37]/15 text-[#F5D77F] font-semibold">{u.role}</span>
+                          <div className="flex flex-col sm:flex-row gap-2 pt-1 border-t border-white/10">
+                            <input
+                              type="password"
+                              value={passwordResetDrafts[u.id] || ''}
+                              onChange={e => setPasswordResetDrafts(prev => ({ ...prev, [u.id]: e.target.value }))}
+                              placeholder={`Set unique password for ${u.name}`}
+                              className="flex-1 bg-[#050505] border border-white/15 rounded-lg px-3 py-1.5 text-xs text-white focus:border-[#D4AF37] outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateStaffPassword(u.id)}
+                              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[#F5D77F] border border-[#D4AF37]/35 font-semibold text-xs shrink-0"
+                            >
+                              Set Unique Password
+                            </button>
+                          </div>
                         </div>
-                        <div className="flex flex-col sm:flex-row gap-2 pt-1 border-t border-white/10">
-                          <input
-                            type="password"
-                            value={passwordResetDrafts[u.id] || ''}
-                            onChange={e => setPasswordResetDrafts(prev => ({ ...prev, [u.id]: e.target.value }))}
-                            placeholder={`Set unique password for ${u.name}`}
-                            className="flex-1 bg-[#050505] border border-white/15 rounded-lg px-3 py-1.5 text-xs text-white focus:border-[#D4AF37] outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateStaffPassword(u.id)}
-                            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[#F5D77F] border border-[#D4AF37]/35 font-semibold text-xs shrink-0"
-                          >
-                            Set Unique Password
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                   <form onSubmit={handleAddStaffMember} className="lg:col-span-5 bg-[#121212] border border-white/10 rounded-2xl p-5 space-y-3">
                     <h2 className="text-sm font-bold text-white">Add Staff or Admin Account</h2>
@@ -3667,7 +3701,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* SYSTEM & EMAIL CONFIG TAB */}
               {staffTab === 'config' && canEditSystemConfig && (
                 <div className="py-6 space-y-6 max-w-3xl">
                   <div className="bg-[#121212] border border-[#D4AF37]/30 rounded-2xl p-6 space-y-4">
@@ -3743,7 +3776,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* AUDIT LOGS TAB */}
               {staffTab === 'audit' && canViewAuditLogs && (
                 <div className="py-6">
                   <div className="bg-[#121212] border border-white/10 rounded-2xl p-5 space-y-2.5">
@@ -3768,7 +3800,6 @@ export default function App() {
         </main>
       )}
 
-      {/* ==================== FOOTER ==================== */}
       <footer className="bg-[#050505] border-t border-white/10 text-gray-400 text-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
