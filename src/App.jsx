@@ -3939,3 +3939,142 @@ export default function App() {
     </div>
   );
 }
+// ... existing code ...
+      emailDeliveries: [],
+      repaymentLedger: {
+// ... existing code ...
+function buildApplicantDirectMessage(application, customNote = '') {
+  const name = application?.personal?.fullName || 'Applicant';
+  const ref = application?.referenceNumber || '';
+  const status = application?.status || 'Application Received';
+  const nextSteps = getStatusNextSteps(status, customNote || application?.publicNote || '');
+  return [
+    `Hello ${name},`,
+    `Update from POWER CAPITAL regarding your loan application (${ref}):`,
+    `Current Status: ${status}.`,
+    nextSteps,
+    `For assistance, reply here or call 0200842320 / WhatsApp 0598509033.`
+  ].join('\n');
+}
+
+function normalizeSmsGatewayUrl(rawUrl) {
+  let cleanUrl = String(rawUrl || '').trim();
+  if (!cleanUrl) return '';
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    cleanUrl = `https://${cleanUrl}`;
+  }
+  return cleanUrl.replace(/\/+$/, '');
+}
+
+async function dispatchAutomaticSms({
+  endpointUrl,
+  provider = 'custom-webhook',
+  senderId = 'PowerCap',
+  to,
+  message,
+  referenceNumber,
+  timeoutMs = 25000
+}) {
+  const cleanUrl = normalizeSmsGatewayUrl(endpointUrl);
+  if (!cleanUrl) {
+    throw new Error('Automatic SMS Gateway URL is not configured in System & Email Config.');
+  }
+  const intlDigits = formatGhanaPhoneForMessaging(to);
+  if (!intlDigits) {
+    throw new Error('Recipient phone number is missing or invalid.');
+  }
+  const cleanMessage = String(message || '').trim();
+  if (!cleanMessage) {
+    throw new Error('SMS message content is empty.');
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    const response = await fetch(cleanUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'DIRECT_AUTOMATIC_SMS',
+        provider,
+        senderId: String(senderId || 'PowerCap').trim().slice(0, 11) || 'PowerCap',
+        to: intlDigits,
+        phone: intlDigits,
+        message: cleanMessage,
+        text: cleanMessage,
+        referenceNumber: referenceNumber || ''
+      }),
+      ...(controller ? { signal: controller.signal } : {})
+    });
+
+    if (timer) clearTimeout(timer);
+
+    let responseData = {};
+    try {
+      responseData = await response.json();
+    } catch {
+      responseData = {};
+    }
+
+    if (!response.ok || responseData.ok === false || responseData.success === false) {
+      throw new Error(
+        responseData.error || responseData.message || `SMS gateway returned HTTP ${response.status}`
+      );
+    }
+
+    return {
+      delivered: true,
+      messageId: responseData.messageId || responseData.id || `sms-${Date.now()}`,
+      to: intlDigits
+    };
+  } catch (err) {
+    if (timer) clearTimeout(timer);
+    if (err?.name === 'AbortError') {
+      throw new Error('SMS gateway request timed out.');
+    }
+    throw new Error(sanitizeEmailErrorMessage(err?.message || 'Failed to send automatic SMS via gateway.'));
+  }
+}
+
+function escapeHtml(value = '') {
+// ... existing code ...
+  const [companySettings, setCompanySettings] = useState(() => {
+    const defaultSettings = {
+      emailBackendUrl: 'https://api-send-loan-emailjs-k65i.vercel.app/api/send-loan-email',
+      internalNotificationEmail: 'powercapitalloans@gmail.com',
+      smsGatewayUrl: '',
+      smsProvider: 'custom-webhook',
+      smsSenderId: 'PowerCap',
+      autoSendStatusSms: false,
+      whatsapp: '0598509033',
+      telephone: '0200842320'
+    };
+    try {
+      const saved = localStorage.getItem('pc_settings_v1');
+      if (!saved) return defaultSettings;
+      const parsed = JSON.parse(saved);
+      return {
+        ...defaultSettings,
+        ...parsed,
+        emailBackendUrl: parsed.emailBackendUrl
+          ? normalizeSmtpRelayUrl(parsed.emailBackendUrl)
+          : defaultSettings.emailBackendUrl,
+        smsGatewayUrl: parsed.smsGatewayUrl ? normalizeSmsGatewayUrl(parsed.smsGatewayUrl) : ''
+      };
+    } catch {
+      return defaultSettings;
+    }
+  });
+// ... existing code ...
+  const [additionalInfoDraft, setAdditionalInfoDraft] = useState('');
+  const [appActionBanner, setAppActionBanner] = useState('');
+  const [emailTestStatus, setEmailTestStatus] = useState(null);
+  const [smsTestStatus, setSmsTestStatus] = useState(null);
+  const [isSendingSms, setIsSendingSms] = useState(false);
+
+  const [paidAmountDraft, setPaidAmountDraft] = useState('0');
+// ... existing code ...
+      archived: false,
+      emailDeliveries: [],
+      smsDeliveries: [],
