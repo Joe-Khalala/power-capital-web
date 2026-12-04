@@ -41,7 +41,7 @@ import {
 const SUPABASE_URL = 'https://ezthyijhwpeqmahuwqbs.supabase.co';
 
 // Paste your copied Supabase "anon public" JWT key (starts with eyJhbGciOiJIUzI1NiIs...) here
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6dGh5aWpod3BlcW1haHV3cWJzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMDUyNzUsImV4cCI6MjExMTc4MTI3NX0.a0_vPZBIs5saVdluPqcYE4LCQtv-Dmv2wz5XTg2whQQ';
+const SUPABASE_ANON_KEY = 'PASTE_YOUR_SUPABASE_ANON_PUBLIC_JWT_KEY_HERE';
 
 const SUPABASE_TABLE = 'loan_applications';
 
@@ -460,6 +460,30 @@ function formatSubmissionDate(isoString) {
   } catch {
     return String(isoString);
   }
+}
+
+function formatGhanaPhoneForMessaging(rawPhone = '') {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('233')) return digits;
+  if (digits.startsWith('0') && digits.length === 10) {
+    return `233${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+function buildApplicantDirectMessage(application, customNote = '') {
+  const name = application?.personal?.fullName || 'Applicant';
+  const ref = application?.referenceNumber || '';
+  const status = application?.status || 'Application Received';
+  const nextSteps = getStatusNextSteps(status, customNote || application?.publicNote || '');
+  return [
+    `Hello ${name},`,
+    `Update from POWER CAPITAL regarding your loan application (${ref}):`,
+    `Current Status: ${status}.`,
+    nextSteps,
+    `For assistance, reply here or call 0200842320 / WhatsApp 0598509033.`
+  ].join('\n');
 }
 
 function escapeHtml(value = '') {
@@ -2156,6 +2180,46 @@ export default function App() {
     setAppActionBanner(`Deleted applicant ${targetApp.personal?.fullName || ''} (${targetApp.referenceNumber}).`);
   }
 
+  function handleDirectApplicantMessage(appItem, channel) {
+    if (!appItem || !currentStaff) return;
+    const rawNumber =
+      channel === 'whatsapp'
+        ? appItem.personal?.whatsapp || appItem.personal?.phone || ''
+        : appItem.personal?.phone || '';
+    const intlDigits = formatGhanaPhoneForMessaging(rawNumber);
+    if (!intlDigits) {
+      setAppActionBanner(`No valid phone number found for ${appItem.personal?.fullName || 'this applicant'}.`);
+      return;
+    }
+
+    const messageBody = buildApplicantDirectMessage(
+      appItem,
+      additionalInfoDraft.trim() || noteDraft.trim()
+    );
+    const encodedMsg = encodeURIComponent(messageBody);
+    const actorLabel = `${currentStaff.name} (${currentStaff.role})`;
+
+    if (channel === 'whatsapp') {
+      window.open(`https://wa.me/${intlDigits}?text=${encodedMsg}`, '_blank', 'noopener,noreferrer');
+      appendAuditLog(
+        actorLabel,
+        'WHATSAPP_MESSAGE_OPENED',
+        appItem.referenceNumber,
+        `Opened WhatsApp message to ${appItem.personal?.fullName || 'Applicant'} (+${intlDigits}).`
+      );
+      setAppActionBanner(`Opened WhatsApp chat with ${appItem.personal?.fullName} (+${intlDigits}).`);
+    } else {
+      window.location.href = `sms:+${intlDigits}?body=${encodedMsg}`;
+      appendAuditLog(
+        actorLabel,
+        'SMS_MESSAGE_OPENED',
+        appItem.referenceNumber,
+        `Opened SMS composer to ${appItem.personal?.fullName || 'Applicant'} (+${intlDigits}).`
+      );
+      setAppActionBanner(`Opened SMS message to ${appItem.personal?.fullName} (+${intlDigits}).`);
+    }
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#070707] text-white font-sans">
       <header className="sticky top-0 z-40 bg-[#050505]/95 backdrop-blur border-b border-[#D4AF37]/25">
@@ -3281,6 +3345,22 @@ export default function App() {
                               <span className={`text-xs px-3 py-1 rounded-full font-semibold ${getStatusBadgeClass(selectedApp.status)}`}>
                                 {selectedApp.status}
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => handleDirectApplicantMessage(selectedApp, 'whatsapp')}
+                                className="px-3 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-xs font-bold flex items-center gap-1"
+                                title="Send pre-filled WhatsApp update to applicant"
+                              >
+                                <MessageSquare className="w-3.5 h-3.5" /> WhatsApp
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDirectApplicantMessage(selectedApp, 'sms')}
+                                className="px-3 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 text-xs font-bold flex items-center gap-1"
+                                title="Send pre-filled SMS update to applicant"
+                              >
+                                <Phone className="w-3.5 h-3.5" /> SMS
+                              </button>
                               <button
                                 type="button"
                                 onClick={() =>
