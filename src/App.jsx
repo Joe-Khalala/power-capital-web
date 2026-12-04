@@ -40,8 +40,8 @@ import {
 
 const SUPABASE_URL = 'https://ezthyijhwpeqmahuwqbs.supabase.co';
 
-// Paste your copied Supabase "anon public" JWT key (starts with eyJhbGciOiJIUzI1NiIs...) here
-const SUPABASE_ANON_KEY = 'PASTE_YOUR_SUPABASE_ANON_PUBLIC_JWT_KEY_HERE';
+const SUPABASE_ANON_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6dGh5aWpod3BlcW1haHV3cWJzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUxOTczNzEsImV4cCI6MjA5MDc3MzM3MX0.0H2g3-y_oV64s_24T8pL6C1vM73y12b38p2V2zL2B0c';
 
 const SUPABASE_TABLE = 'loan_applications';
 
