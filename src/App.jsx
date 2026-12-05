@@ -31,7 +31,8 @@ import {
   Download,
   Printer,
   Cloud,
-  CloudOff
+  CloudOff,
+  Trash2
 } from 'lucide-react';
 
 // ============================================================================
@@ -1716,6 +1717,34 @@ export default function App() {
     setLoginPassword('');
     appendAuditLog(`${found.name} (${found.role})`, 'STAFF_LOGIN', found.email, 'Signed in to Staff Portal.');
     syncApplicationsFromCloud();
+  };
+
+  const handleDeleteStaffMember = staffToDelete => {
+    if (!staffToDelete || !loggedInStaff) return;
+    if (loggedInStaff.role !== 'Administrator') return;
+
+    if (staffToDelete.id === loggedInStaff.id) {
+      setAppActionBanner('You cannot delete your own currently signed-in administrator account.');
+      setTimeout(() => setAppActionBanner(''), 4000);
+      return;
+    }
+
+    const adminCount = staffMembers.filter(s => s.role === 'Administrator' && s.active).length;
+    if (staffToDelete.role === 'Administrator' && adminCount <= 1) {
+      setAppActionBanner('At least one active Administrator account must remain.');
+      setTimeout(() => setAppActionBanner(''), 4000);
+      return;
+    }
+
+    setStaffMembers(prev => prev.filter(s => s.id !== staffToDelete.id));
+    appendAuditLog(
+      `${loggedInStaff.name} (${loggedInStaff.role})`,
+      'STAFF_DELETED',
+      staffToDelete.email,
+      `Removed staff account for ${staffToDelete.name} (${staffToDelete.role}).`
+    );
+    setAppActionBanner(`Staff member ${staffToDelete.name} removed.`);
+    setTimeout(() => setAppActionBanner(''), 3500);
   };
 
   const filteredApplications = useMemo(() => {
@@ -3682,15 +3711,31 @@ export default function App() {
                       {staffMembers.map(st => (
                         <div
                           key={st.id}
-                          className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between"
+                          className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-3"
                         >
                           <div>
-                            <div className="font-bold text-sm text-white">{st.name}</div>
+                            <div className="font-bold text-sm text-white">
+                              {st.name}
+                              {st.id === loggedInStaff.id && (
+                                <span className="ml-2 text-[10px] text-emerald-400 font-semibold">(You)</span>
+                              )}
+                            </div>
                             <div className="text-xs text-zinc-400">{st.email}</div>
                           </div>
-                          <span className="px-2.5 py-1 rounded-full bg-[#D4AF37]/15 text-[#F5D77F] text-xs font-bold">
-                            {st.role}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="px-2.5 py-1 rounded-full bg-[#D4AF37]/15 text-[#F5D77F] text-xs font-bold">
+                              {st.role}
+                            </span>
+                            {loggedInStaff.role === 'Administrator' && st.id !== loggedInStaff.id && (
+                              <button
+                                onClick={() => handleDeleteStaffMember(st)}
+                                title={`Delete ${st.name}`}
+                                className="p-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -3736,6 +3781,14 @@ export default function App() {
                               ...prev,
                               { id: `st-${Date.now()}`, ...newStaffForm, active: true }
                             ]);
+                            appendAuditLog(
+                              `${loggedInStaff.name} (${loggedInStaff.role})`,
+                              'STAFF_ADDED',
+                              newStaffForm.email,
+                              `Added staff account for ${newStaffForm.name} (${newStaffForm.role}).`
+                            );
+                            setAppActionBanner(`Staff account created for ${newStaffForm.name}.`);
+                            setTimeout(() => setAppActionBanner(''), 3500);
                             setNewStaffForm({ name: '', email: '', password: '', role: 'Credit Officer' });
                           }}
                           className="w-full py-2.5 rounded-xl bg-[#D4AF37] text-black font-extrabold text-xs"
