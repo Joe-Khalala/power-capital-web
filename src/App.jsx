@@ -2166,7 +2166,7 @@ export default function App() {
                   <img
                     src="/3f361259-83b1-49ec-8888-b776f685292f.jpg"
                     alt="Power Capital Ghanaian Entrepreneur"
-                    className="w-full h-64 sm:h-72 object-cover"
+                    className="w-full h-80 sm:h-96 object-cover object-top"
                     onError={e => {
                       e.currentTarget.style.display = 'none';
                     }}
