@@ -31,8 +31,7 @@ import {
   Download,
   Printer,
   Cloud,
-  CloudOff,
-  Trash2
+  CloudOff
 } from 'lucide-react';
 
 // ============================================================================
@@ -43,7 +42,6 @@ const SUPABASE_URL = 'https://ezthyijhwpeqmahuwqbs.supabase.co';
 
 const SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6dGh5aWpod3BlcW1haHV3cWJzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMDUyNzUsImV4cCI6MjExMTc4MTI3NX0.a0_vPZBIs5saVdluPqcYE4LCQtv-Dmv2wz5XTg2whQQ';
-
 const SUPABASE_TABLE = 'loan_applications';
 
 function isSupabaseConfigured() {
@@ -268,6 +266,7 @@ const INITIAL_APPLICATIONS = [
     archived: false,
     emailDeliveries: [],
     smsDeliveries: [],
+    whatsappDeliveries: [],
     repaymentLedger: {
       amountPaid: 35000,
       remainingBalance: 0,
@@ -362,6 +361,7 @@ const INITIAL_APPLICATIONS = [
     archived: false,
     emailDeliveries: [],
     smsDeliveries: [],
+    whatsappDeliveries: [],
     repaymentLedger: {
       amountPaid: 0,
       remainingBalance: 15000,
@@ -444,7 +444,7 @@ const INITIAL_AUDIT_LOGS = [
 ];
 
 // ============================================================================
-// 2. EMAIL, SMS GATEWAY, FORMATTING & HARDCOPY HELPERS
+// 2. FORMATTING, MESSAGING & GATEWAY HELPERS
 // ============================================================================
 
 function formatGHS(value) {
@@ -475,6 +475,32 @@ function formatGhanaPhoneForMessaging(rawPhone = '') {
   return digits;
 }
 
+function getStatusNextSteps(status, infoMessage = '') {
+  const customInfo = infoMessage ? ` Note: ${infoMessage}.` : '';
+  switch (status) {
+    case 'Application Received':
+      return 'Your application is queued for initial intake and completeness verification.';
+    case 'Under Review':
+      return 'Our credit assessment team is currently reviewing your application and supporting details.';
+    case 'Additional Information Required':
+      return `Please provide the requested information or supporting documents so we can continue your assessment.${customInfo}`;
+    case 'Approved':
+      return 'Congratulations! Your loan application has been approved. Our team will contact you with next steps.';
+    case 'Rejected':
+      return 'After careful review, we are unable to approve this application at this time.';
+    case 'Awaiting Agreement':
+      return 'Please review and complete the Power Capital Loan Agreement terms before disbursement.';
+    case 'Awaiting Disbursement':
+      return 'Your loan agreement is being finalized for payout processing.';
+    case 'Disbursed':
+      return 'Your approved loan funds have been disbursed. Please follow your agreed repayment schedule.';
+    case 'Completed':
+      return 'Your loan facility has been marked as completed. Thank you for banking with Power Capital.';
+    default:
+      return 'Please contact Power Capital using your application reference number for assistance.';
+  }
+}
+
 function buildApplicantDirectMessage(application, customNote = '') {
   const name = application?.personal?.fullName || 'Applicant';
   const ref = application?.referenceNumber || '';
@@ -485,8 +511,16 @@ function buildApplicantDirectMessage(application, customNote = '') {
     `Update from POWER CAPITAL regarding your loan application (${ref}):`,
     `Current Status: ${status}.`,
     nextSteps,
-    `For assistance, reply here or call 0200842320 / WhatsApp 0598509033.`
+    `Tel: 0200842320 | WhatsApp: 0598509033.`
   ].join('\n');
+}
+
+function sanitizeEmailErrorMessage(rawMessage = '') {
+  return String(rawMessage || 'Delivery failed')
+    .replace(/GHA-[A-Z0-9-]+/gi, '[REDACTED_ID]')
+    .replace(/\b\d{10,16}\b/g, '[REDACTED_NUMBER]')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED_EMAIL]')
+    .slice(0, 220);
 }
 
 function normalizeSmtpRelayUrl(rawUrl) {
@@ -495,14 +529,19 @@ function normalizeSmtpRelayUrl(rawUrl) {
   if (!/^https?:\/\//i.test(cleanUrl)) {
     cleanUrl = `https://${cleanUrl}`;
   }
-  cleanUrl = cleanUrl.replace(/\/+$/, '');
-  if (/^https?:\/\/[^/]+$/i.test(cleanUrl)) {
-    cleanUrl = `${cleanUrl}/api/send-loan-email`;
-  }
-  return cleanUrl;
+  return cleanUrl.replace(/\/+$/, '');
 }
 
 function normalizeSmsGatewayUrl(rawUrl) {
+  let cleanUrl = String(rawUrl || '').trim();
+  if (!cleanUrl) return '';
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    cleanUrl = `https://${cleanUrl}`;
+  }
+  return cleanUrl.replace(/\/+$/, '');
+}
+
+function normalizeWhatsAppGatewayUrl(rawUrl) {
   let cleanUrl = String(rawUrl || '').trim();
   if (!cleanUrl) return '';
   if (!/^https?:\/\//i.test(cleanUrl)) {
@@ -518,6 +557,7 @@ async function dispatchAutomaticSms({
   to,
   message,
   referenceNumber,
+  eventType = 'DIRECT_AUTOMATIC_SMS',
   timeoutMs = 25000
 }) {
   const cleanUrl = normalizeSmsGatewayUrl(endpointUrl);
@@ -541,9 +581,10 @@ async function dispatchAutomaticSms({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        type: 'DIRECT_AUTOMATIC_SMS',
+        type: eventType,
+        eventType,
         provider,
-        senderId: String(senderId || 'PowerCap').trim().slice(0, 11) || 'PowerCap',
+        senderId: String(senderId || 'PowerCap').slice(0, 11),
         to: intlDigits,
         phone: intlDigits,
         message: cleanMessage,
@@ -578,7 +619,85 @@ async function dispatchAutomaticSms({
     if (err?.name === 'AbortError') {
       throw new Error('SMS gateway request timed out.');
     }
-    throw new Error(sanitizeEmailErrorMessage(err?.message || 'Failed to send automatic SMS via gateway.'));
+    throw new Error(
+      sanitizeEmailErrorMessage(err?.message || 'Failed to send automatic SMS via gateway.')
+    );
+  }
+}
+
+async function dispatchAutomaticWhatsApp({
+  endpointUrl,
+  provider = 'custom-webhook',
+  to,
+  message,
+  referenceNumber,
+  eventType = 'DIRECT_AUTOMATIC_WHATSAPP',
+  timeoutMs = 25000
+}) {
+  const cleanUrl = normalizeWhatsAppGatewayUrl(endpointUrl);
+  if (!cleanUrl) {
+    throw new Error('Automatic WhatsApp Gateway URL is not configured in System & Email Config.');
+  }
+  const intlDigits = formatGhanaPhoneForMessaging(to);
+  if (!intlDigits) {
+    throw new Error('Recipient WhatsApp/phone number is missing or invalid.');
+  }
+  const cleanMessage = String(message || '').trim();
+  if (!cleanMessage) {
+    throw new Error('WhatsApp message content is empty.');
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    const response = await fetch(cleanUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: eventType,
+        eventType,
+        provider,
+        to: intlDigits,
+        phone: intlDigits,
+        whatsapp: intlDigits,
+        message: cleanMessage,
+        text: cleanMessage,
+        referenceNumber: referenceNumber || ''
+      }),
+      ...(controller ? { signal: controller.signal } : {})
+    });
+
+    if (timer) clearTimeout(timer);
+
+    let responseData = {};
+    try {
+      responseData = await response.json();
+    } catch {
+      responseData = {};
+    }
+
+    if (!response.ok || responseData.ok === false || responseData.success === false) {
+      throw new Error(
+        responseData.error ||
+          responseData.message ||
+          `WhatsApp gateway returned HTTP ${response.status}`
+      );
+    }
+
+    return {
+      delivered: true,
+      messageId: responseData.messageId || responseData.id || `wa-${Date.now()}`,
+      to: intlDigits
+    };
+  } catch (err) {
+    if (timer) clearTimeout(timer);
+    if (err?.name === 'AbortError') {
+      throw new Error('WhatsApp gateway request timed out.');
+    }
+    throw new Error(
+      sanitizeEmailErrorMessage(err?.message || 'Failed to send automatic WhatsApp via gateway.')
+    );
   }
 }
 
@@ -788,11 +907,7 @@ function buildHardcopyFormHtml({ personal, products, referenceNumber = '' }) {
 }
 
 function downloadHardcopyFormFile({ personal, products, referenceNumber = '' }) {
-  const htmlContent = buildHardcopyFormHtml({
-    personal,
-    products,
-    referenceNumber
-  });
+  const htmlContent = buildHardcopyFormHtml({ personal, products, referenceNumber });
   const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -809,11 +924,7 @@ function downloadHardcopyFormFile({ personal, products, referenceNumber = '' }) 
 }
 
 function openPrintableHardcopyForm({ personal, products, referenceNumber = '' }) {
-  const htmlContent = buildHardcopyFormHtml({
-    personal,
-    products,
-    referenceNumber
-  });
+  const htmlContent = buildHardcopyFormHtml({ personal, products, referenceNumber });
   const printWindow = window.open('', '_blank', 'width=900,height=700');
   if (!printWindow) return;
   printWindow.document.open();
@@ -825,40 +936,6 @@ function openPrintableHardcopyForm({ personal, products, referenceNumber = '' })
       printWindow.print();
     } catch {}
   }, 250);
-}
-
-function sanitizeEmailErrorMessage(rawMessage = '') {
-  return String(rawMessage || 'Email delivery failed')
-    .replace(/GHA-[A-Z0-9-]+/gi, '[REDACTED_ID]')
-    .replace(/\b\d{10,16}\b/g, '[REDACTED_NUMBER]')
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED_EMAIL]')
-    .slice(0, 220);
-}
-
-function getStatusNextSteps(status, infoMessage = '') {
-  const customInfo = infoMessage ? ` Requested details: ${infoMessage}.` : '';
-  switch (status) {
-    case 'Application Received':
-      return 'Your application is queued for initial intake and completeness verification. Our team will notify you as review begins.';
-    case 'Under Review':
-      return 'Our credit assessment team is currently reviewing your application details and supporting documentation.';
-    case 'Additional Information Required':
-      return `Please provide the requested information or supporting documents promptly so we can continue your assessment.${customInfo}`;
-    case 'Approved':
-      return 'Congratulations! Your loan application has been approved. Our team will reach out with agreement and next-step instructions.';
-    case 'Rejected':
-      return 'After careful assessment, we are unable to approve this application at this time. You may contact our team for general guidance or reapply in the future.';
-    case 'Awaiting Agreement':
-      return 'Please review and complete the formal Power Capital Loan Agreement terms before disbursement can proceed.';
-    case 'Awaiting Disbursement':
-      return 'Your loan agreement is being finalized for payout processing in accordance with our disbursement schedule.';
-    case 'Disbursed':
-      return 'Your approved loan funds have been disbursed. Please keep your reference number handy and follow your agreed repayment schedule.';
-    case 'Completed':
-      return 'Your loan facility has been marked as completed. Thank you for banking with Power Capital.';
-    default:
-      return 'Please contact Power Capital using your application reference number for further assistance.';
-  }
 }
 
 function getStatusBadgeClass(status) {
@@ -915,8 +992,8 @@ function buildPowerCapitalHtmlEmail({ title, badgeText, bodyHtml }) {
           <tr>
             <td style="background-color:#050505;padding:18px 24px;border-top:2px solid #D4AF37;color:#D1D5DB;font-size:12px;line-height:1.5;">
               <div style="color:#F5D77F;font-weight:700;margin-bottom:4px;">Power Capital Financial Solutions</div>
-              <div>WhatsApp: <strong style="color:#FFFFFF;">0598509033</strong> &bull; Telephone: <strong style="color:#FFFFFF;">0200842320</strong> &bull; Email: <strong style="color:#FFFFFF;">powercapitalloans@gmail.com</strong></div>
-              <div style="color:#9CA3AF;font-size:11px;margin-top:8px;">This is an automated communication from Power Capital. Never share your passwords or OTP codes with anyone.</div>
+              <div>WhatsApp: <strong style="color:#FFFFFF;">0598509033</strong> | Tel: <strong style="color:#FFFFFF;">0200842320</strong></div>
+              <div>Email: <strong style="color:#FFFFFF;">powercapitalloans@gmail.com</strong></div>
             </td>
           </tr>
         </table>
@@ -927,220 +1004,192 @@ function buildPowerCapitalHtmlEmail({ title, badgeText, bodyHtml }) {
 </html>`;
 }
 
-function buildEmailMessageSpec(eventType, application, options = {}) {
-  const ref = application?.referenceNumber || '';
-  const name = application?.personal?.fullName || 'Applicant';
-  const product = application?.loan?.productName || 'Loan Facility';
-  const amountText = formatGHS(application?.loan?.amount || 0);
-  const periodText = `${application?.loan?.repaymentPeriod || 3} Months`;
-  const submittedDate = formatSubmissionDate(application?.submittedAt);
-  const currentStatus = options.newStatus || application?.status || 'Application Received';
-  const infoMessage = options.infoMessage || '';
-
-  if (eventType === 'APPLICANT_CONFIRMATION') {
-    const subject = `Power Capital — Loan Application Received (${ref})`;
-    const nextSteps = getStatusNextSteps('Application Received');
-    const html = buildPowerCapitalHtmlEmail({
-      title: subject,
-      badgeText: 'Application Received',
-      bodyHtml: `
-        <p style="margin:0 0 12px;">Dear <strong>${name}</strong>,</p>
-        <p style="margin:0 0 16px;">Thank you for submitting your loan application to <strong>Power Capital</strong>. We confirm receipt of your request and have assigned your official tracking reference number below.</p>
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#FFFDF5;border:1px solid #D4AF37;border-radius:8px;padding:14px;margin-bottom:18px;">
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Reference Number:</strong> <span style="color:#92400E;font-weight:800;">${ref}</span></td></tr>
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Loan Product:</strong> ${product}</td></tr>
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Requested Amount:</strong> ${amountText}</td></tr>
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Repayment Period:</strong> ${periodText}</td></tr>
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Current Status:</strong> Application Received</td></tr>
-        </table>
-        <p style="margin:0 0 10px;"><strong>Next Steps:</strong></p>
-        <p style="margin:0 0 16px;color:#374151;">${nextSteps}</p>
-        <p style="margin:0;color:#374151;">Please keep your reference number (<strong>${ref}</strong>) safe to track your application status at any time on our portal.</p>
-      `
-    });
-    const text = `Dear ${name},\n\nThank you for submitting your loan application to Power Capital.\nReference Number: ${ref}\nLoan Product: ${product}\nRequested Amount: ${amountText}\nRepayment Period: ${periodText}\nCurrent Status: Application Received\n\nNext Steps: ${nextSteps}\n\nPower Capital | WhatsApp: 0598509033 | Tel: 0200842320 | Email: powercapitalloans@gmail.com`;
-    return {
-      to: application?.personal?.email || '',
-      subject,
-      html,
-      text,
-      recipientType: 'Applicant'
-    };
-  }
-
-  if (eventType === 'INTERNAL_SUBMISSION_ALERT') {
-    const subject = `New Loan Application Alert — ${ref} (${product})`;
-    const html = buildPowerCapitalHtmlEmail({
-      title: subject,
-      badgeText: 'Internal Staff Alert',
-      bodyHtml: `
-        <p style="margin:0 0 12px;"><strong>New Online Loan Application Submitted</strong></p>
-        <p style="margin:0 0 16px;color:#374151;">A new loan application has been recorded in the Power Capital portal and awaits staff review.</p>
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;padding:14px;margin-bottom:16px;">
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Reference Number:</strong> ${ref}</td></tr>
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Applicant Name:</strong> ${name}</td></tr>
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Contact Phone:</strong> ${application?.personal?.phone || 'N/A'}</td></tr>
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Applicant Email:</strong> ${application?.personal?.email || 'N/A'}</td></tr>
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Loan Product:</strong> ${product}</td></tr>
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Requested Amount:</strong> ${amountText} (${periodText})</td></tr>
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Guarantor:</strong> ${application?.guarantor?.fullName || 'N/A'} (${application?.guarantor?.phone || 'N/A'})</td></tr>
-          <tr><td style="padding:4px 0;font-size:13px;"><strong>Submission Date:</strong> ${submittedDate}</td></tr>
-        </table>
-        <p style="margin:0;color:#374151;">Sign in to the <strong>Power Capital Staff Portal</strong> to review the complete file.</p>
-      `
-    });
-    const text = `New Loan Application Alert — Power Capital\nReference Number: ${ref}\nApplicant Name: ${name}\nPhone: ${application?.personal?.phone || 'N/A'}\nEmail: ${application?.personal?.email || 'N/A'}\nLoan Product: ${product}\nRequested Amount: ${amountText} (${periodText})\nGuarantor: ${application?.guarantor?.fullName || 'N/A'} (${application?.guarantor?.phone || 'N/A'})\nSubmission Date: ${submittedDate}\n\nSign in to the Staff Portal to review the full application.`;
-    return {
-      to: options.internalRecipient || 'powercapitalloans@gmail.com',
-      subject,
-      html,
-      text,
-      recipientType: 'Internal Staff'
-    };
-  }
-
-  const subject = `Power Capital — Application Status Update (${ref}): ${currentStatus}`;
-  const nextSteps = getStatusNextSteps(currentStatus, infoMessage);
-  const html = buildPowerCapitalHtmlEmail({
-    title: subject,
-    badgeText: currentStatus,
-    bodyHtml: `
-      <p style="margin:0 0 12px;">Dear <strong>${name}</strong>,</p>
-      <p style="margin:0 0 16px;">There has been an update on your <strong>Power Capital</strong> loan application.</p>
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#FFFDF5;border:1px solid #D4AF37;border-radius:8px;padding:14px;margin-bottom:16px;">
-        <tr><td style="padding:4px 0;font-size:13px;"><strong>Reference Number:</strong> ${ref}</td></tr>
-        <tr><td style="padding:4px 0;font-size:13px;"><strong>Loan Product:</strong> ${product} (${amountText})</td></tr>
-        <tr><td style="padding:4px 0;font-size:13px;"><strong>Updated Status:</strong> <span style="color:#92400E;font-weight:800;">${currentStatus}</span></td></tr>
-      </table>
-      ${
-        infoMessage
-          ? `<div style="background-color:#FEF3C7;border-left:4px solid #D97706;padding:12px;margin-bottom:16px;font-size:13px;color:#78350F;"><strong>Officer Note / Requested Information:</strong><br/>${infoMessage}</div>`
-          : ''
-      }
-      <p style="margin:0 0 8px;"><strong>Next Steps:</strong></p>
-      <p style="margin:0;color:#374151;">${nextSteps}</p>
-    `
-  });
-  const text = `Dear ${name},\n\nYour Power Capital loan application (${ref}) status has been updated to: ${currentStatus}.\n${
-    infoMessage ? `Details: ${infoMessage}\n` : ''
-  }\nNext Steps: ${nextSteps}\n\nPower Capital | WhatsApp: 0598509033 | Tel: 0200842320 | Email: powercapitalloans@gmail.com`;
-
-  return {
-    to: application?.personal?.email || '',
-    subject,
-    html,
-    text,
-    recipientType: 'Applicant'
-  };
-}
-
 async function dispatchGmailSmtpEmail({
-  endpointUrl,
+  backendUrl,
   to,
   subject,
   html,
   text,
-  eventType,
-  referenceNumber,
-  timeoutMs = 35000
+  replyTo = 'powercapitalloans@gmail.com',
+  timeoutMs = 30000
 }) {
-  const cleanEndpointUrl = normalizeSmtpRelayUrl(endpointUrl);
-  if (!cleanEndpointUrl) {
-    throw new Error('Gmail SMTP relay URL is not configured in System & Email Config.');
+  const cleanUrl = normalizeSmtpRelayUrl(backendUrl);
+  if (!cleanUrl) {
+    throw new Error('Gmail SMTP relay backend URL is not configured.');
   }
-  const cleanRecipient = String(to || '').trim();
-  if (!cleanRecipient || !cleanRecipient.includes('@')) {
-    throw new Error('Valid recipient email address is missing.');
-  }
-
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
   try {
-    const response = await fetch(cleanEndpointUrl, {
+    const response = await fetch(cleanUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        to: cleanRecipient,
-        subject,
-        html,
-        text,
-        eventType,
-        referenceNumber
-      }),
+      body: JSON.stringify({ to, subject, html, text, replyTo }),
       ...(controller ? { signal: controller.signal } : {})
     });
-
     if (timer) clearTimeout(timer);
 
-    let responseData = {};
+    let data = {};
     try {
-      responseData = await response.json();
+      data = await response.json();
     } catch {
-      responseData = {};
+      data = {};
     }
-
-    if (!response.ok || responseData.ok === false) {
-      throw new Error(responseData.error || `SMTP relay responded with HTTP ${response.status}`);
+    if (!response.ok || data.ok === false) {
+      throw new Error(data.error || `Relay returned HTTP ${response.status}`);
     }
-
-    return {
-      delivered: true,
-      messageId: responseData.messageId || `smtp-${Date.now()}`
-    };
+    return data;
   } catch (err) {
     if (timer) clearTimeout(timer);
     if (err?.name === 'AbortError') {
-      throw new Error('SMTP relay timed out. Check your Vercel function logs and Gmail App Password.');
+      throw new Error('Email relay request timed out.');
     }
-    throw new Error(sanitizeEmailErrorMessage(err?.message || 'Network error calling Gmail SMTP relay.'));
+    throw new Error(sanitizeEmailErrorMessage(err?.message || 'Failed to send email via relay.'));
   }
 }
 
+function buildApplicantSubmissionEmail(application) {
+  const name = application.personal.fullName || 'Applicant';
+  const ref = application.referenceNumber;
+  const loanType = application.loan.productName;
+  const amount = formatGHS(application.loan.amount);
+  const tenor = `${application.loan.repaymentPeriod} Months`;
+  const submitted = formatSubmissionDate(application.submittedAt);
+
+  const subject = `Application Received — ${ref} | Power Capital`;
+  const text = [
+    `Hello ${name},`,
+    `Thank you for applying with POWER CAPITAL (Building Wealth with Trust).`,
+    `Reference Number: ${ref}`,
+    `Loan Facility: ${loanType}`,
+    `Requested Amount: ${amount}`,
+    `Repayment Period: ${tenor}`,
+    `Submitted Date: ${submitted}`,
+    `Current Status: ${application.status}`
+  ].join('\n');
+
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hello <strong>${escapeHtml(name)}</strong>,</p>
+    <p style="margin:0 0 16px;">Thank you for submitting your loan application with <strong>POWER CAPITAL</strong>. We have logged your request and queued it for review.</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="8" style="background:#FFFDF5;border:1px solid #E5C158;border-radius:8px;margin-bottom:16px;font-size:13px;">
+      <tr><td><strong>Reference Number:</strong></td><td align="right"><strong>${escapeHtml(ref)}</strong></td></tr>
+      <tr><td><strong>Loan Facility:</strong></td><td align="right">${escapeHtml(loanType)}</td></tr>
+      <tr><td><strong>Requested Amount:</strong></td><td align="right"><strong>${escapeHtml(amount)}</strong></td></tr>
+      <tr><td><strong>Repayment Period:</strong></td><td align="right">${escapeHtml(tenor)}</td></tr>
+      <tr><td><strong>Submitted Date:</strong></td><td align="right">${escapeHtml(submitted)}</td></tr>
+      <tr><td><strong>Status:</strong></td><td align="right">${escapeHtml(application.status)}</td></tr>
+    </table>
+    <p style="margin:0;">You can track your application anytime using reference <strong>${escapeHtml(ref)}</strong> in the Track Loan portal.</p>
+  `;
+
+  const html = buildPowerCapitalHtmlEmail({
+    title: subject,
+    badgeText: 'Application Received',
+    bodyHtml
+  });
+
+  return { to: application.personal.email, subject, html, text };
+}
+
+function buildAdminNewApplicationEmail(application, adminEmail) {
+  const name = application.personal.fullName || 'Applicant';
+  const ref = application.referenceNumber;
+  const loanType = application.loan.productName;
+  const amount = formatGHS(application.loan.amount);
+  const subject = `New Loan Application — ${ref} (${name})`;
+  const text = [
+    `New loan application submitted:`,
+    `Reference: ${ref}`,
+    `Applicant: ${name} (${application.personal.phone})`,
+    `Facility: ${loanType} — ${amount}`,
+    `Guarantor: ${application.guarantor?.fullName || 'N/A'} (${application.guarantor?.phone || 'N/A'})`
+  ].join('\n');
+
+  const bodyHtml = `
+    <p style="margin:0 0 12px;">A new loan application has been submitted on the <strong>Power Capital</strong> portal:</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="8" style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;font-size:13px;">
+      <tr><td><strong>Reference:</strong></td><td align="right"><strong>${escapeHtml(ref)}</strong></td></tr>
+      <tr><td><strong>Applicant:</strong></td><td align="right">${escapeHtml(name)}</td></tr>
+      <tr><td><strong>Phone / Email:</strong></td><td align="right">${escapeHtml(application.personal.phone)} / ${escapeHtml(application.personal.email)}</td></tr>
+      <tr><td><strong>Loan Facility:</strong></td><td align="right">${escapeHtml(loanType)}</td></tr>
+      <tr><td><strong>Amount:</strong></td><td align="right"><strong>${escapeHtml(amount)}</strong></td></tr>
+      <tr><td><strong>Guarantor:</strong></td><td align="right">${escapeHtml(application.guarantor?.fullName || 'N/A')} (${escapeHtml(application.guarantor?.phone || 'N/A')})</td></tr>
+    </table>
+  `;
+
+  const html = buildPowerCapitalHtmlEmail({
+    title: subject,
+    badgeText: 'New Submission',
+    bodyHtml
+  });
+
+  return { to: adminEmail, subject, html, text };
+}
+
+function buildStatusUpdateEmail(application, nextStatus, noteText = '') {
+  const name = application.personal.fullName || 'Applicant';
+  const ref = application.referenceNumber;
+  const guidance = getStatusNextSteps(nextStatus, noteText);
+  const subject = `Application Update (${nextStatus}) — ${ref} | Power Capital`;
+  const text = [
+    `Hello ${name},`,
+    `Your POWER CAPITAL loan application (${ref}) status is now: ${nextStatus}.`,
+    guidance
+  ].join('\n');
+
+  const bodyHtml = `
+    <p style="margin:0 0 14px;">Hello <strong>${escapeHtml(name)}</strong>,</p>
+    <p style="margin:0 0 14px;">Your loan application (<strong>${escapeHtml(ref)}</strong>) has been updated to:</p>
+    <div style="background:#FFFDF5;border-left:4px solid #D4AF37;padding:12px 14px;border-radius:6px;margin-bottom:14px;">
+      <div style="font-weight:800;font-size:15px;color:#111827;">${escapeHtml(nextStatus)}</div>
+      <div style="margin-top:6px;color:#374151;font-size:13px;">${escapeHtml(guidance)}</div>
+    </div>
+  `;
+
+  const html = buildPowerCapitalHtmlEmail({
+    title: subject,
+    badgeText: nextStatus,
+    bodyHtml
+  });
+
+  return { to: application.personal.email, subject, html, text };
+}
+
 // ============================================================================
-// 3. CUSTOM BRAND LOGO & REUSABLE UI COMPONENTS
+// 3. BRAND & UI COMPONENTS
 // ============================================================================
 
-function PowerCapitalLogo({ size = 'md' }) {
-  const dimensions = size === 'sm' ? 'w-9 h-9' : size === 'lg' ? 'w-14 h-14' : 'w-11 h-11';
+function PowerCapitalLogo({ size = 'md', showTagline = true }) {
+  const iconBoxClass =
+    size === 'lg'
+      ? 'w-14 h-14 rounded-2xl'
+      : size === 'sm'
+      ? 'w-9 h-9 rounded-xl'
+      : 'w-11 h-11 rounded-xl';
+  const svgClass = size === 'lg' ? 'w-12 h-12' : size === 'sm' ? 'w-8 h-8' : 'w-10 h-10';
+  const titleClass =
+    size === 'lg'
+      ? 'text-2xl sm:text-3xl tracking-tight'
+      : size === 'sm'
+      ? 'text-sm tracking-wide'
+      : 'text-base sm:text-lg tracking-wide';
+
   return (
-    <div
-      className={`${dimensions} relative flex items-center justify-center rounded-xl bg-gradient-to-b from-[#161616] to-[#050505] border border-[#D4AF37]/60 shadow-[0_0_20px_rgba(212,175,55,0.28)] shrink-0 overflow-hidden`}
-    >
-      <svg viewBox="0 0 64 64" className="w-[88%] h-[88%]" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <linearGradient id="pcGoldMain" x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#FFF0B8" />
-            <stop offset="30%" stopColor="#E6BD4A" />
-            <stop offset="65%" stopColor="#C9961A" />
-            <stop offset="100%" stopColor="#8C6207" />
-          </linearGradient>
-          <linearGradient id="pcGoldDark" x1="14" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#D4AF37" />
-            <stop offset="100%" stopColor="#6E4B04" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M37 8C20.5 8 10 19.5 10 33.5C10 47.2 20.8 56.5 36.5 55.8C24.5 53.6 16.5 44.8 16.5 33.5C16.5 21.8 24.8 12.2 37 8Z"
-          fill="url(#pcGoldMain)"
-        />
-        <path
-          d="M47.5 22.8C45.2 19.5 41.3 17.5 36.8 17.5C29.4 17.5 24 23.2 24 31C24 38.8 29.4 44.5 36.8 44.5C41.8 44.5 45.9 42.1 48 38.2L43.6 35.8C42.2 38.4 39.7 39.9 36.8 39.9C32 39.9 28.8 36.2 28.8 31C28.8 25.8 32 22.1 36.8 22.1C39.6 22.1 42 23.5 43.4 25.8L47.5 22.8Z"
-          fill="url(#pcGoldDark)"
-        />
-        <path
-          d="M19.5 14.5H31.8C37.6 14.5 41.2 17.7 41.2 22.7C41.2 27.7 37.6 30.9 31.8 30.9H25.8V42.5H28V44.2H19.5V42.5H21.4V16.2H19.5V14.5ZM25.8 28.6H31.2C34.8 28.6 36.8 26.5 36.8 22.7C36.8 18.9 34.8 16.8 31.2 16.8H25.8V28.6Z"
-          fill="url(#pcGoldMain)"
-        />
-        <rect x="33.5" y="34.2" width="2.3" height="4.8" rx="0.4" fill="url(#pcGoldMain)" />
-        <rect x="36.8" y="32.2" width="2.3" height="6.8" rx="0.4" fill="url(#pcGoldMain)" />
-        <rect x="40.1" y="30.0" width="2.3" height="9.0" rx="0.4" fill="url(#pcGoldMain)" />
-        <rect x="43.4" y="27.6" width="2.3" height="11.4" rx="0.4" fill="url(#pcGoldMain)" />
-        <path
-          d="M32.5 40.8C39.5 38.8 46.2 34.6 51.5 28.5L49.4 26.8L55.5 25.5L54.4 31.6L52.6 29.9C47.1 36.2 40.2 40.2 32.5 40.8Z"
-          fill="url(#pcGoldMain)"
-        />
-      </svg>
+    <div className="flex items-center gap-3 select-none">
+      <div
+        className={`${iconBoxClass} bg-gradient-to-b from-[#1A1A1A] to-[#050505] border border-[#D4AF37]/60 flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(212,175,55,0.2)]`}
+        dangerouslySetInnerHTML={{ __html: buildOfficialLogoSvgHtml(svgClass) }}
+      />
+      <div className="min-w-0">
+        <div className={`font-black text-white leading-none ${titleClass}`}>
+          POWER <span className="text-[#D4AF37]">CAPITAL</span>
+        </div>
+        {showTagline && (
+          <div className="text-[11px] text-[#F5D77F]/90 italic truncate mt-1">
+            Building Wealth with Trust
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -1150,56 +1199,71 @@ function PowerCapitalLogo({ size = 'md' }) {
 // ============================================================================
 
 export default function App() {
-  const [activeView, setActiveView] = useState('home');
+  const [activePage, setActivePage] = useState('home');
+
+  // Loan products state
   const [products, setProducts] = useState(() => {
     try {
       const saved = localStorage.getItem('pc_products_v1');
-      if (!saved) return INITIAL_PRODUCTS;
-      const parsed = JSON.parse(saved);
-      if (!Array.isArray(parsed) || parsed.length < INITIAL_PRODUCTS.length) {
-        return INITIAL_PRODUCTS;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
-      return parsed;
-    } catch {
-      return INITIAL_PRODUCTS;
-    }
+    } catch {}
+    return INITIAL_PRODUCTS;
   });
 
+  // Staff accounts state
   const [staffMembers, setStaffMembers] = useState(() => {
     try {
       const saved = localStorage.getItem('pc_staff_v1');
-      return saved ? JSON.parse(saved) : INITIAL_STAFF;
-    } catch {
-      return INITIAL_STAFF;
-    }
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return INITIAL_STAFF;
   });
 
+  // Applications state
   const [applications, setApplications] = useState(() => {
     try {
-      const saved = localStorage.getItem('pc_apps_v1');
-      return saved ? JSON.parse(saved) : INITIAL_APPLICATIONS;
-    } catch {
-      return INITIAL_APPLICATIONS;
-    }
+      const saved = localStorage.getItem('pc_applications_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return INITIAL_APPLICATIONS;
   });
 
+  // Audit logs state
   const [auditLogs, setAuditLogs] = useState(() => {
     try {
-      const saved = localStorage.getItem('pc_audit_v1');
-      return saved ? JSON.parse(saved) : INITIAL_AUDIT_LOGS;
-    } catch {
-      return INITIAL_AUDIT_LOGS;
-    }
+      const saved = localStorage.getItem('pc_audit_logs_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return INITIAL_AUDIT_LOGS;
   });
 
+  // Company & Gateway settings state
   const [companySettings, setCompanySettings] = useState(() => {
     const defaultSettings = {
+      companyName: 'POWER CAPITAL',
+      tagline: 'Building Wealth with Trust',
+      adminNotificationEmail: 'powercapitalloans@gmail.com',
       emailBackendUrl: 'https://api-send-loan-emailjs-k65i.vercel.app/api/send-loan-email',
-      internalNotificationEmail: 'powercapitalloans@gmail.com',
+      autoSendStatusEmail: true,
       smsGatewayUrl: '',
       smsProvider: 'custom-webhook',
       smsSenderId: 'PowerCap',
       autoSendStatusSms: false,
+      whatsappGatewayUrl: '',
+      whatsappProvider: 'custom-webhook',
+      autoSendStatusWhatsApp: false,
       whatsapp: '0598509033',
       telephone: '0200842320'
     };
@@ -1213,20 +1277,124 @@ export default function App() {
         emailBackendUrl: parsed.emailBackendUrl
           ? normalizeSmtpRelayUrl(parsed.emailBackendUrl)
           : defaultSettings.emailBackendUrl,
-        smsGatewayUrl: parsed.smsGatewayUrl ? normalizeSmsGatewayUrl(parsed.smsGatewayUrl) : ''
+        smsGatewayUrl: parsed.smsGatewayUrl ? normalizeSmsGatewayUrl(parsed.smsGatewayUrl) : '',
+        whatsappGatewayUrl: parsed.whatsappGatewayUrl
+          ? normalizeWhatsAppGatewayUrl(parsed.whatsappGatewayUrl)
+          : ''
       };
     } catch {
       return defaultSettings;
     }
   });
 
-  const [cloudSyncState, setCloudSyncState] = useState({
-    configured: isSupabaseConfigured(),
-    status: isSupabaseConfigured() ? 'syncing' : 'offline',
-    lastSyncedAt: '',
-    error: ''
-  });
+  // Cloud sync state
+  const [cloudSyncStatus, setCloudSyncStatus] = useState(
+    isSupabaseConfigured() ? 'idle' : 'unconfigured'
+  );
+  const [cloudSyncError, setCloudSyncError] = useState('');
+  const [lastSyncedAt, setLastSyncedAt] = useState('');
 
+  // Estimator state
+  const [estProductId, setEstProductId] = useState(INITIAL_PRODUCTS[0].id);
+  const [estAmount, setEstAmount] = useState(2000);
+  const [estMonths, setEstMonths] = useState(3);
+
+  // Application wizard state
+  const [wizardStep, setWizardStep] = useState(1);
+  const [formPersonal, setFormPersonal] = useState({
+    fullName: '',
+    dob: '',
+    gender: 'Female',
+    ghanaCard: '',
+    phone: '',
+    whatsapp: '',
+    email: '',
+    address: '',
+    region: 'Greater Accra',
+    town: '',
+    maritalStatus: 'Single'
+  });
+  const [formEmployment, setFormEmployment] = useState({
+    status: 'Salaried Employee',
+    employerName: '',
+    occupation: '',
+    monthlyIncome: '',
+    monthlyExpenses: '',
+    yearsInRole: ''
+  });
+  const [formLoan, setFormLoan] = useState({
+    productId: INITIAL_PRODUCTS[0].id,
+    amount: 2000,
+    purpose: 'Business expansion',
+    repaymentPeriod: 3,
+    repaymentFrequency: 'Monthly'
+  });
+  const [formDisbursement, setFormDisbursement] = useState({
+    method: 'Mobile Money',
+    momoNetwork: 'MTN Mobile Money',
+    momoNumber: '',
+    bankName: '',
+    bankAccountName: '',
+    bankAccountNumber: ''
+  });
+  const [formGuarantor, setFormGuarantor] = useState({
+    fullName: '',
+    relationship: 'Family Member',
+    phone: '',
+    ghanaCard: '',
+    occupation: '',
+    address: ''
+  });
+  const [formDeclarations, setFormDeclarations] = useState({
+    accurateInfo: false,
+    termsAccepted: false,
+    noGuaranteeUnderstood: false
+  });
+  const [formErrors, setFormErrors] = useState([]);
+  const [isSubmittingApp, setIsSubmittingApp] = useState(false);
+  const [submittedRecord, setSubmittedRecord] = useState(null);
+
+  // Track Loan state
+  const [trackQuery, setTrackQuery] = useState('');
+  const [trackResult, setTrackResult] = useState(null);
+  const [trackSearched, setTrackSearched] = useState(false);
+
+  // Staff portal state
+  const [loggedInStaff, setLoggedInStaff] = useState(null);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [staffTab, setStaffTab] = useState('applications');
+  const [searchFilter, setSearchFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [selectedAppId, setSelectedAppId] = useState(INITIAL_APPLICATIONS[0]?.id || null);
+
+  // Applicant review & messaging controls
+  const [nextStatusDraft, setNextStatusDraft] = useState('Under Review');
+  const [statusNoteDraft, setStatusNoteDraft] = useState('');
+  const [internalNoteDraft, setInternalNoteDraft] = useState('');
+  const [smsCustomDraft, setSmsCustomDraft] = useState('');
+  const [appActionBanner, setAppActionBanner] = useState('');
+  const [isSendingSms, setIsSendingSms] = useState(false);
+  const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
+  const [smsTestStatus, setSmsTestStatus] = useState(null);
+  const [whatsappTestStatus, setWhatsappTestStatus] = useState(null);
+  const [emailTestStatus, setEmailTestStatus] = useState(null);
+
+  // Repayment ledger draft state
+  const [ledgerAmountPaidDraft, setLedgerAmountPaidDraft] = useState('0');
+  const [ledgerDeadlineDraft, setLedgerDeadlineDraft] = useState('');
+  const [ledgerFullPaymentDone, setLedgerFullPaymentDone] = useState(false);
+
+  // Add staff form state
+  const [newStaffName, setNewStaffName] = useState('');
+  const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [newStaffPassword, setNewStaffPassword] = useState('');
+  const [newStaffRole, setNewStaffRole] = useState('Credit Officer');
+  const [staffMgmtBanner, setStaffMgmtBanner] = useState('');
+
+  // Persist local copies
   useEffect(() => {
     try {
       localStorage.setItem('pc_products_v1', JSON.stringify(products));
@@ -1241,13 +1409,13 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem('pc_apps_v1', JSON.stringify(applications));
+      localStorage.setItem('pc_applications_v1', JSON.stringify(applications));
     } catch {}
   }, [applications]);
 
   useEffect(() => {
     try {
-      localStorage.setItem('pc_audit_v1', JSON.stringify(auditLogs));
+      localStorage.setItem('pc_audit_logs_v1', JSON.stringify(auditLogs));
     } catch {}
   }, [auditLogs]);
 
@@ -1257,241 +1425,175 @@ export default function App() {
     } catch {}
   }, [companySettings]);
 
-  const syncApplicationsFromCloud = useCallback(async () => {
+  const appendAuditLog = useCallback((actor, action, target, details) => {
+    const entry = {
+      id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: new Date().toISOString(),
+      actor,
+      action,
+      target,
+      details
+    };
+    setAuditLogs(prev => [entry, ...prev]);
+  }, []);
+
+  const syncWithCloud = useCallback(async () => {
     if (!isSupabaseConfigured()) {
-      setCloudSyncState(prev => ({
-        ...prev,
-        configured: false,
-        status: 'offline',
-        error: ''
-      }));
+      setCloudSyncStatus('unconfigured');
       return;
     }
-
-    setCloudSyncState(prev => ({ ...prev, configured: true, status: 'syncing', error: '' }));
-
+    setCloudSyncStatus('syncing');
+    setCloudSyncError('');
     try {
       const remoteApps = await fetchSupabaseApplications();
       if (Array.isArray(remoteApps) && remoteApps.length > 0) {
-        setApplications(prevLocal => {
-          const mergedMap = new Map();
-          prevLocal.forEach(item => {
-            mergedMap.set(item.id, item);
-          });
-          remoteApps.forEach(remoteItem => {
-            const existing = mergedMap.get(remoteItem.id);
-            if (!existing) {
-              mergedMap.set(remoteItem.id, remoteItem);
-            } else {
-              const remoteTime = new Date(remoteItem.updatedAt || remoteItem.submittedAt || 0).getTime();
-              const localTime = new Date(existing.updatedAt || existing.submittedAt || 0).getTime();
-              if (remoteTime >= localTime) {
-                mergedMap.set(remoteItem.id, remoteItem);
-              }
-            }
-          });
-          return Array.from(mergedMap.values()).sort(
-            (a, b) => new Date(b.submittedAt || 0).getTime() - new Date(a.submittedAt || 0).getTime()
-          );
-        });
+        setApplications(remoteApps);
+        if (!selectedAppId) {
+          setSelectedAppId(remoteApps[0].id);
+        }
       }
-      setCloudSyncState({
-        configured: true,
-        status: 'synced',
-        lastSyncedAt: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-        error: ''
-      });
+      setCloudSyncStatus('synced');
+      setLastSyncedAt(new Date().toLocaleTimeString());
     } catch (err) {
-      setCloudSyncState({
-        configured: true,
-        status: 'error',
-        lastSyncedAt: '',
-        error: err?.message || 'Could not reach Supabase database'
-      });
+      setCloudSyncStatus('error');
+      setCloudSyncError(err?.message || 'Unable to sync with Supabase.');
     }
-  }, []);
+  }, [selectedAppId]);
 
   useEffect(() => {
-    syncApplicationsFromCloud();
-  }, [syncApplicationsFromCloud]);
+    if (isSupabaseConfigured()) {
+      syncWithCloud();
+    }
+  }, [syncWithCloud]);
 
-  const appendAuditLog = (actor, action, target, details) => {
-    setAuditLogs(prev => [
-      {
-        id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        timestamp: new Date().toISOString(),
-        actor,
-        action,
-        target,
-        details
-      },
-      ...prev
-    ]);
-  };
-
-  // Interactive Loan Calculator state (Homepage)
-  const [calcProductId, setCalcProductId] = useState('prod-personal');
-  const [calcAmount, setCalcAmount] = useState(2000);
-  const [calcMonths, setCalcMonths] = useState(3);
-
-  const activeCalcProduct = useMemo(
-    () => products.find(p => p.id === calcProductId) || products[0],
-    [products, calcProductId]
+  // Estimator calculations
+  const selectedEstProduct = useMemo(
+    () => products.find(p => p.id === estProductId) || products[0],
+    [products, estProductId]
   );
 
-  const calcBreakdown = useMemo(() => {
-    const amount = Number(calcAmount || 0);
-    const months = Number(calcMonths || 3);
-    const rate = Number(activeCalcProduct?.monthlyRate || 5.0) / 100;
-    const feePct = Number(activeCalcProduct?.processingFeePercent || 1.0) / 100;
-    const totalInterest = amount * rate * months;
-    const processingFee = amount * feePct;
-    const totalRepayment = amount + totalInterest + processingFee;
+  useEffect(() => {
+    if (!selectedEstProduct) return;
+    setEstAmount(prev => {
+      const clamped = Math.min(Math.max(Number(prev) || selectedEstProduct.minAmount, selectedEstProduct.minAmount), selectedEstProduct.maxAmount);
+      return clamped;
+    });
+    setEstMonths(3);
+  }, [selectedEstProduct]);
+
+  const estimateSummary = useMemo(() => {
+    const principal = Number(estAmount) || 0;
+    const months = Number(estMonths) || 3;
+    const ratePct = Number(selectedEstProduct?.monthlyRate ?? 5);
+    const feePct = Number(selectedEstProduct?.processingFeePercent ?? 1);
+    const processingFee = principal * (feePct / 100);
+    const totalInterest = principal * (ratePct / 100) * months;
+    const totalRepayment = principal + totalInterest + processingFee;
     const monthlyInstallment = months > 0 ? totalRepayment / months : totalRepayment;
     return {
-      totalInterest,
+      principal,
+      months,
+      ratePct,
+      feePct,
       processingFee,
+      totalInterest,
       totalRepayment,
       monthlyInstallment
     };
-  }, [calcAmount, calcMonths, activeCalcProduct]);
+  }, [estAmount, estMonths, selectedEstProduct]);
 
-  // Multi-Step Online Loan Application Wizard State
-  const [wizardStep, setWizardStep] = useState(1);
-  const [wizardErrors, setWizardErrors] = useState({});
-  const [isSubmittingApp, setIsSubmittingApp] = useState(false);
-  const [submittedReceipt, setSubmittedReceipt] = useState(null);
+  // Selected application in Staff Portal
+  const selectedApplication = useMemo(
+    () => applications.find(a => a.id === selectedAppId) || applications[0] || null,
+    [applications, selectedAppId]
+  );
 
-  const [formPersonal, setFormPersonal] = useState({
-    fullName: '',
-    dob: '',
-    gender: 'Male',
-    ghanaCard: '',
-    phone: '',
-    whatsapp: '',
-    email: '',
-    address: '',
-    region: 'Greater Accra',
-    town: '',
-    maritalStatus: 'Single'
-  });
+  useEffect(() => {
+    if (!selectedApplication) return;
+    setNextStatusDraft(selectedApplication.status || 'Under Review');
+    setStatusNoteDraft('');
+    setSmsCustomDraft('');
+    const ledger = selectedApplication.repaymentLedger || {};
+    setLedgerAmountPaidDraft(String(ledger.amountPaid ?? 0));
+    setLedgerDeadlineDraft(ledger.deadlineDate || '');
+    setLedgerFullPaymentDone(Boolean(ledger.fullPaymentDone));
+  }, [selectedApplication]);
 
-  const [formEmployment, setFormEmployment] = useState({
-    status: 'Salaried Employee',
-    employerName: '',
-    occupation: '',
-    monthlyIncome: '',
-    monthlyExpenses: '',
-    yearsInRole: '2'
-  });
+  const filteredApplications = useMemo(() => {
+    return applications.filter(app => {
+      if (app.archived) return false;
+      if (statusFilter !== 'ALL' && app.status !== statusFilter) return false;
+      if (!searchFilter.trim()) return true;
+      const q = searchFilter.toLowerCase();
+      return (
+        String(app.referenceNumber || '').toLowerCase().includes(q) ||
+        String(app.personal?.fullName || '').toLowerCase().includes(q) ||
+        String(app.personal?.phone || '').toLowerCase().includes(q) ||
+        String(app.personal?.ghanaCard || '').toLowerCase().includes(q) ||
+        String(app.loan?.productName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [applications, statusFilter, searchFilter]);
 
-  const [formLoan, setFormLoan] = useState({
-    productId: 'prod-personal',
-    amount: '2000',
-    purpose: 'Personal / Household Support',
-    repaymentPeriod: '3',
-    repaymentFrequency: 'Monthly'
-  });
-
-  const [formDisbursement, setFormDisbursement] = useState({
-    method: 'Mobile Money',
-    momoNetwork: 'MTN Mobile Money',
-    momoNumber: '',
-    bankName: '',
-    bankAccountName: '',
-    bankAccountNumber: ''
-  });
-
-  const [formGuarantor, setFormGuarantor] = useState({
-    fullName: '',
-    relationship: 'Spouse / Family Member',
-    phone: '',
-    ghanaCard: '',
-    occupation: '',
-    address: ''
-  });
-
-  const [formDeclarations, setFormDeclarations] = useState({
-    accurateInfo: false,
-    termsAccepted: false,
-    noGuaranteeUnderstood: false
-  });
-
-  const startApplicationWithProduct = product => {
-    setFormLoan(prev => ({
-      ...prev,
-      productId: product.id,
-      amount: String(product.minAmount),
-      repaymentPeriod: String(product.minMonths || 3)
-    }));
-    setWizardStep(1);
-    setWizardErrors({});
-    setSubmittedReceipt(null);
-    setActiveView('apply');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
+  // Wizard validation
   const validateWizardStep = step => {
-    const errs = {};
+    const errs = [];
     if (step === 1) {
-      if (!formPersonal.fullName.trim()) errs.fullName = 'Full legal name is required.';
-      if (!formPersonal.ghanaCard.trim()) errs.ghanaCard = 'Ghana Card number is required.';
-      if (!formPersonal.phone.trim()) errs.phone = 'Active phone number is required.';
-      if (!formPersonal.email.trim() || !formPersonal.email.includes('@')) {
-        errs.email = 'Valid email address is required for notifications.';
-      }
-      if (!formPersonal.town.trim()) errs.town = 'City / Town is required.';
+      if (!formPersonal.fullName.trim()) errs.push('Full legal name is required.');
+      if (!formPersonal.dob) errs.push('Date of birth is required.');
+      if (!formPersonal.ghanaCard.trim()) errs.push('Ghana Card number is required.');
+      if (!formPersonal.phone.trim()) errs.push('Primary phone number is required.');
+      if (!formPersonal.email.trim()) errs.push('Email address is required.');
+      if (!formPersonal.address.trim()) errs.push('Residential address is required.');
+      if (!formPersonal.town.trim()) errs.push('City or town is required.');
     } else if (step === 2) {
-      if (!formEmployment.employerName.trim()) errs.employerName = 'Employer or business name is required.';
-      if (!formEmployment.occupation.trim()) errs.occupation = 'Occupation or role is required.';
-      if (!formEmployment.monthlyIncome || Number(formEmployment.monthlyIncome) <= 0) {
-        errs.monthlyIncome = 'Enter a valid net monthly income.';
+      if (!formEmployment.employerName.trim()) errs.push('Employer or business name is required.');
+      if (!formEmployment.occupation.trim()) errs.push('Occupation or role is required.');
+      if (!Number(formEmployment.monthlyIncome) || Number(formEmployment.monthlyIncome) <= 0) {
+        errs.push('Net monthly income must be greater than 0.');
       }
     } else if (step === 3) {
-      const chosenProduct = products.find(p => p.id === formLoan.productId) || products[0];
-      const amt = Number(formLoan.amount || 0);
-      if (!amt || amt < chosenProduct.minAmount || amt > chosenProduct.maxAmount) {
-        errs.amount = `Amount for ${chosenProduct.name} must be between GHS ${chosenProduct.minAmount.toLocaleString()} and GHS ${chosenProduct.maxAmount.toLocaleString()}.`;
+      const prod = products.find(p => p.id === formLoan.productId) || products[0];
+      const amt = Number(formLoan.amount) || 0;
+      if (amt < prod.minAmount || amt > prod.maxAmount) {
+        errs.push(
+          `${prod.name} amount must be between ${formatGHS(prod.minAmount)} and ${formatGHS(prod.maxAmount)}.`
+        );
       }
       if (formDisbursement.method === 'Mobile Money' && !formDisbursement.momoNumber.trim()) {
-        errs.momoNumber = 'Enter the Mobile Money number to receive disbursement.';
+        errs.push('Mobile Money number is required when Mobile Money is selected.');
       }
-      if (formDisbursement.method === 'Bank Account') {
-        if (!formDisbursement.bankName.trim()) errs.bankName = 'Bank name is required.';
-        if (!formDisbursement.bankAccountName.trim()) errs.bankAccountName = 'Account holder name is required.';
-        if (!formDisbursement.bankAccountNumber.trim()) errs.bankAccountNumber = 'Bank account number is required.';
+      if (
+        formDisbursement.method === 'Bank Account' &&
+        (!formDisbursement.bankName.trim() || !formDisbursement.bankAccountNumber.trim())
+      ) {
+        errs.push('Bank name and account number are required when Bank Account is selected.');
       }
     } else if (step === 4) {
-      if (!formGuarantor.fullName.trim()) errs.guarantorFullName = 'Guarantor full name is required.';
-      if (!formGuarantor.phone.trim()) errs.guarantorPhone = 'Guarantor phone number is required.';
-      if (!formGuarantor.ghanaCard.trim()) errs.guarantorGhanaCard = 'Guarantor Ghana Card number is required.';
-      if (!formGuarantor.address.trim()) errs.guarantorAddress = 'Guarantor residential or work address is required.';
+      if (!formGuarantor.fullName.trim()) errs.push('Guarantor full name is required.');
+      if (!formGuarantor.phone.trim()) errs.push('Guarantor phone number is required.');
+      if (!formGuarantor.ghanaCard.trim()) errs.push('Guarantor Ghana Card number is required.');
     } else if (step === 5) {
-      if (!formDeclarations.accurateInfo) errs.accurateInfo = 'Please confirm your information is accurate.';
-      if (!formDeclarations.termsAccepted) errs.termsAccepted = 'Please accept the Power Capital loan terms.';
+      if (!formDeclarations.accurateInfo) errs.push('Please confirm that your information is accurate.');
+      if (!formDeclarations.termsAccepted) errs.push('Please accept the loan application terms.');
       if (!formDeclarations.noGuaranteeUnderstood) {
-        errs.noGuaranteeUnderstood = 'Please acknowledge the credit review policy.';
+        errs.push('Please acknowledge that submission does not guarantee approval.');
       }
     }
-    setWizardErrors(errs);
-    return Object.keys(errs).length === 0;
+    setFormErrors(errs);
+    return errs.length === 0;
   };
 
-  const handleNextWizardStep = () => {
-    if (validateWizardStep(wizardStep)) {
-      setWizardStep(prev => Math.min(5, prev + 1));
-    }
-  };
-
-  const handleSubmitLoanApplication = async () => {
+  const handleSubmitApplication = async e => {
+    e.preventDefault();
     if (!validateWizardStep(5)) return;
-    setIsSubmittingApp(true);
 
-    const chosenProduct = products.find(p => p.id === formLoan.productId) || products[0];
-    const requestedAmount = Number(formLoan.amount || 0);
-    const randomSix = Math.floor(100000 + Math.random() * 900000);
-    const referenceNumber = `PC-GH-${new Date().getFullYear()}-${randomSix}`;
+    setIsSubmittingApp(true);
     const nowIso = new Date().toISOString();
+    const randomSix = Math.floor(100000 + Math.random() * 900000);
+    const referenceNumber = `PC-GH-2026-${randomSix}`;
+    const selectedProd = products.find(p => p.id === formLoan.productId) || products[0];
+    const requestedAmount = Number(formLoan.amount) || 0;
 
     const newApplication = {
       id: `app-${Date.now()}`,
@@ -1504,6 +1606,7 @@ export default function App() {
       archived: false,
       emailDeliveries: [],
       smsDeliveries: [],
+      whatsappDeliveries: [],
       repaymentLedger: {
         amountPaid: 0,
         remainingBalance: requestedAmount,
@@ -1513,16 +1616,14 @@ export default function App() {
       personal: { ...formPersonal },
       employment: {
         ...formEmployment,
-        monthlyIncome: Number(formEmployment.monthlyIncome || 0),
-        monthlyExpenses: Number(formEmployment.monthlyExpenses || 0)
+        monthlyIncome: Number(formEmployment.monthlyIncome) || 0,
+        monthlyExpenses: Number(formEmployment.monthlyExpenses) || 0
       },
       loan: {
-        productId: chosenProduct.id,
-        productName: chosenProduct.name,
+        ...formLoan,
+        productName: selectedProd.name,
         amount: requestedAmount,
-        purpose: formLoan.purpose,
-        repaymentPeriod: Number(formLoan.repaymentPeriod || 3),
-        repaymentFrequency: formLoan.repaymentFrequency
+        repaymentPeriod: 3
       },
       disbursement: { ...formDisbursement },
       guarantor: { ...formGuarantor },
@@ -1535,322 +1636,271 @@ export default function App() {
           to: 'Application Received',
           by: 'Applicant Portal',
           at: nowIso,
-          note: 'Submitted via Power Capital online application portal.'
+          note: 'Submitted online.'
         }
       ]
     };
 
+    // 1. Dispatch confirmation & admin notification emails
     const emailLogs = [];
+    if (companySettings.emailBackendUrl) {
+      const applicantMail = buildApplicantSubmissionEmail(newApplication);
+      try {
+        await dispatchGmailSmtpEmail({
+          backendUrl: companySettings.emailBackendUrl,
+          ...applicantMail
+        });
+        emailLogs.push({
+          id: `em-${Date.now()}-1`,
+          timestamp: nowIso,
+          to: applicantMail.to,
+          subject: applicantMail.subject,
+          status: 'Sent'
+        });
+      } catch (err) {
+        emailLogs.push({
+          id: `em-${Date.now()}-1`,
+          timestamp: nowIso,
+          to: applicantMail.to,
+          subject: applicantMail.subject,
+          status: 'Failed',
+          error: err.message
+        });
+      }
 
-    // 1. Send Applicant Confirmation Email
-    const applicantSpec = buildEmailMessageSpec('APPLICANT_CONFIRMATION', newApplication);
-    try {
-      const res = await dispatchGmailSmtpEmail({
-        endpointUrl: companySettings.emailBackendUrl,
-        to: applicantSpec.to,
-        subject: applicantSpec.subject,
-        html: applicantSpec.html,
-        text: applicantSpec.text,
-        eventType: 'APPLICANT_CONFIRMATION',
-        referenceNumber
-      });
-      emailLogs.push({
-        id: `em-${Date.now()}-1`,
-        timestamp: new Date().toISOString(),
-        eventType: 'APPLICANT_CONFIRMATION',
-        recipient: applicantSpec.to,
-        status: 'Sent',
-        messageId: res.messageId
-      });
-    } catch (err) {
-      emailLogs.push({
-        id: `em-${Date.now()}-1`,
-        timestamp: new Date().toISOString(),
-        eventType: 'APPLICANT_CONFIRMATION',
-        recipient: applicantSpec.to,
-        status: 'Failed',
-        error: err.message
-      });
+      if (companySettings.adminNotificationEmail) {
+        const adminMail = buildAdminNewApplicationEmail(
+          newApplication,
+          companySettings.adminNotificationEmail
+        );
+        try {
+          await dispatchGmailSmtpEmail({
+            backendUrl: companySettings.emailBackendUrl,
+            ...adminMail
+          });
+          emailLogs.push({
+            id: `em-${Date.now()}-2`,
+            timestamp: nowIso,
+            to: adminMail.to,
+            subject: adminMail.subject,
+            status: 'Sent'
+          });
+        } catch (err) {
+          emailLogs.push({
+            id: `em-${Date.now()}-2`,
+            timestamp: nowIso,
+            to: adminMail.to,
+            subject: adminMail.subject,
+            status: 'Failed',
+            error: err.message
+          });
+        }
+      }
     }
-
-    // 2. Send Internal Alert Email to Power Capital
-    const internalSpec = buildEmailMessageSpec('INTERNAL_SUBMISSION_ALERT', newApplication, {
-      internalRecipient: companySettings.internalNotificationEmail
-    });
-    try {
-      const res = await dispatchGmailSmtpEmail({
-        endpointUrl: companySettings.emailBackendUrl,
-        to: internalSpec.to,
-        subject: internalSpec.subject,
-        html: internalSpec.html,
-        text: internalSpec.text,
-        eventType: 'INTERNAL_SUBMISSION_ALERT',
-        referenceNumber
-      });
-      emailLogs.push({
-        id: `em-${Date.now()}-2`,
-        timestamp: new Date().toISOString(),
-        eventType: 'INTERNAL_SUBMISSION_ALERT',
-        recipient: internalSpec.to,
-        status: 'Sent',
-        messageId: res.messageId
-      });
-    } catch (err) {
-      emailLogs.push({
-        id: `em-${Date.now()}-2`,
-        timestamp: new Date().toISOString(),
-        eventType: 'INTERNAL_SUBMISSION_ALERT',
-        recipient: internalSpec.to,
-        status: 'Failed',
-        error: err.message
-      });
-    }
-
     newApplication.emailDeliveries = emailLogs;
 
+    // 2. Optionally dispatch Automatic SMS on submission
+    const smsLogs = [];
+    if (companySettings.autoSendStatusSms && companySettings.smsGatewayUrl) {
+      const targetPhone = formPersonal.phone || formPersonal.whatsapp;
+      const welcomeSmsText = buildApplicantDirectMessage(
+        newApplication,
+        'Application received and queued for review.'
+      );
+      try {
+        const smsRes = await dispatchAutomaticSms({
+          endpointUrl: companySettings.smsGatewayUrl,
+          provider: companySettings.smsProvider,
+          senderId: companySettings.smsSenderId,
+          to: targetPhone,
+          message: welcomeSmsText,
+          referenceNumber,
+          eventType: 'APPLICANT_SUBMISSION_SMS'
+        });
+        smsLogs.push({
+          id: `sms-${Date.now()}-1`,
+          timestamp: nowIso,
+          to: smsRes.to,
+          status: 'Sent',
+          messageId: smsRes.messageId,
+          message: welcomeSmsText
+        });
+      } catch (err) {
+        smsLogs.push({
+          id: `sms-${Date.now()}-1`,
+          timestamp: nowIso,
+          to: targetPhone,
+          status: 'Failed',
+          error: err.message,
+          message: welcomeSmsText
+        });
+      }
+    }
+    newApplication.smsDeliveries = smsLogs;
+
+    // 3. Optionally dispatch Automatic WhatsApp on submission
+    const whatsappLogs = [];
+    if (companySettings.autoSendStatusWhatsApp && companySettings.whatsappGatewayUrl) {
+      const targetPhone = formPersonal.whatsapp || formPersonal.phone;
+      const welcomeWhatsAppText = buildApplicantDirectMessage(
+        newApplication,
+        'Application received and queued for review.'
+      );
+      try {
+        const waRes = await dispatchAutomaticWhatsApp({
+          endpointUrl: companySettings.whatsappGatewayUrl,
+          provider: companySettings.whatsappProvider,
+          to: targetPhone,
+          message: welcomeWhatsAppText,
+          referenceNumber,
+          eventType: 'APPLICANT_SUBMISSION_WHATSAPP'
+        });
+        whatsappLogs.push({
+          id: `wa-${Date.now()}-1`,
+          timestamp: nowIso,
+          to: waRes.to,
+          status: 'Sent',
+          messageId: waRes.messageId,
+          message: welcomeWhatsAppText
+        });
+      } catch (err) {
+        whatsappLogs.push({
+          id: `wa-${Date.now()}-1`,
+          timestamp: nowIso,
+          to: targetPhone,
+          status: 'Failed',
+          error: err.message,
+          message: welcomeWhatsAppText
+        });
+      }
+    }
+    newApplication.whatsappDeliveries = whatsappLogs;
+
     setApplications(prev => [newApplication, ...prev]);
+    setSelectedAppId(newApplication.id);
+    setSubmittedRecord(newApplication);
+    setFormErrors([]);
     appendAuditLog(
       'Applicant Portal',
       'APPLICATION_SUBMITTED',
       referenceNumber,
-      `New ${chosenProduct.name} application for ${formatGHS(requestedAmount)} submitted by ${formPersonal.fullName}.`
+      `Submitted ${selectedProd.name} application for ${formatGHS(requestedAmount)}.`
     );
 
     try {
       await upsertSupabaseApplication(newApplication);
-      setCloudSyncState(prev => ({
-        ...prev,
-        status: 'synced',
-        lastSyncedAt: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-        error: ''
-      }));
-    } catch (err) {
-      setCloudSyncState(prev => ({
-        ...prev,
-        status: 'error',
-        error: err?.message || 'Saved locally, but cloud sync failed.'
-      }));
-    }
+      setCloudSyncStatus('synced');
+      setLastSyncedAt(new Date().toLocaleTimeString());
+    } catch {}
 
-    setSubmittedReceipt(newApplication);
     setIsSubmittingApp(false);
   };
 
-  // Track Application Status State
-  const [trackRefInput, setTrackRefInput] = useState('');
-  const [trackedApplication, setTrackedApplication] = useState(null);
-  const [trackError, setTrackError] = useState('');
-
-  const handleTrackSearch = async e => {
-    e?.preventDefault();
-    setTrackError('');
-    const query = trackRefInput.trim().toUpperCase();
-    if (!query) {
-      setTrackError('Please enter your application reference number (e.g., PC-GH-2026-104905).');
-      setTrackedApplication(null);
+  // Track Loan handler
+  const handleTrackSearch = e => {
+    e.preventDefault();
+    const cleaned = trackQuery.trim().toLowerCase();
+    setTrackSearched(true);
+    if (!cleaned) {
+      setTrackResult(null);
       return;
     }
-
-    let match = applications.find(a => a.referenceNumber.toUpperCase() === query);
-    if (!match && isSupabaseConfigured()) {
-      try {
-        const remoteApps = await fetchSupabaseApplications();
-        if (Array.isArray(remoteApps)) {
-          match = remoteApps.find(a => a.referenceNumber.toUpperCase() === query);
-        }
-      } catch {}
-    }
-
-    if (!match) {
-      setTrackError(`No loan application found matching "${query}". Please verify your reference number.`);
-      setTrackedApplication(null);
-    } else {
-      setTrackedApplication(match);
-    }
+    const found = applications.find(
+      a =>
+        !a.archived &&
+        (String(a.referenceNumber || '').toLowerCase() === cleaned ||
+          String(a.personal?.ghanaCard || '').toLowerCase() === cleaned ||
+          String(a.personal?.phone || '').replace(/\s+/g, '').toLowerCase() ===
+            cleaned.replace(/\s+/g, ''))
+    );
+    setTrackResult(found || null);
   };
 
-  // Staff Portal Authentication & Admin State
-  const [loggedInStaff, setLoggedInStaff] = useState(null);
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [showLoginPassword, setShowLoginPassword] = useState(false);
-  const [loginError, setLoginError] = useState('');
-
-  const [staffTab, setStaffTab] = useState('applications');
-  const [appSearchQuery, setAppSearchQuery] = useState('');
-  const [appStatusFilter, setAppStatusFilter] = useState('ALL');
-  const [selectedAppId, setSelectedAppId] = useState(null);
-
-  const [statusUpdateDraft, setStatusUpdateDraft] = useState('Under Review');
-  const [publicNoteDraft, setPublicNoteDraft] = useState('');
-  const [internalNoteDraft, setInternalNoteDraft] = useState('');
-  const [smsCustomDraft, setSmsCustomDraft] = useState('');
-  const [appActionBanner, setAppActionBanner] = useState('');
-  const [isSendingSms, setIsSendingSms] = useState(false);
-  const [smsTestStatus, setSmsTestStatus] = useState(null);
-  const [emailTestStatus, setEmailTestStatus] = useState(null);
-
-  const [paidAmountDraft, setPaidAmountDraft] = useState('0');
-  const [deadlineDateDraft, setDeadlineDateDraft] = useState('');
-
-  const [newStaffForm, setNewStaffForm] = useState({
-    name: '',
-    email: '',
-    password: '',
-    role: 'Credit Officer'
-  });
-
+  // Staff login handler
   const handleStaffLogin = e => {
     e.preventDefault();
-    setLoginError('');
-    const found = staffMembers.find(
+    const match = staffMembers.find(
       s =>
+        s.active &&
         s.email.toLowerCase() === loginEmail.trim().toLowerCase() &&
-        s.password === loginPassword &&
-        s.active
+        s.password === loginPassword
     );
-    if (!found) {
-      setLoginError('Invalid staff email, password, or inactive account.');
+    if (!match) {
+      setLoginError('Invalid staff email or password.');
       return;
     }
-    setLoggedInStaff(found);
+    setLoggedInStaff(match);
+    setLoginError('');
     setLoginPassword('');
-    appendAuditLog(`${found.name} (${found.role})`, 'STAFF_LOGIN', found.email, 'Signed in to Staff Portal.');
-    syncApplicationsFromCloud();
+    appendAuditLog(`${match.name} (${match.role})`, 'STAFF_LOGIN', match.email, 'Signed into Staff Portal.');
   };
 
-  const handleDeleteStaffMember = staffToDelete => {
-    if (!staffToDelete || !loggedInStaff) return;
-    if (loggedInStaff.role !== 'Administrator') return;
-
-    if (staffToDelete.id === loggedInStaff.id) {
-      setAppActionBanner('You cannot delete your own currently signed-in administrator account.');
-      setTimeout(() => setAppActionBanner(''), 4000);
-      return;
-    }
-
-    const adminCount = staffMembers.filter(s => s.role === 'Administrator' && s.active).length;
-    if (staffToDelete.role === 'Administrator' && adminCount <= 1) {
-      setAppActionBanner('At least one active Administrator account must remain.');
-      setTimeout(() => setAppActionBanner(''), 4000);
-      return;
-    }
-
-    setStaffMembers(prev => prev.filter(s => s.id !== staffToDelete.id));
-    appendAuditLog(
-      `${loggedInStaff.name} (${loggedInStaff.role})`,
-      'STAFF_DELETED',
-      staffToDelete.email,
-      `Removed staff account for ${staffToDelete.name} (${staffToDelete.role}).`
-    );
-    setAppActionBanner(`Staff member ${staffToDelete.name} removed.`);
-    setTimeout(() => setAppActionBanner(''), 3500);
-  };
-
-  const filteredApplications = useMemo(() => {
-    return applications.filter(app => {
-      if (app.archived) return false;
-      if (appStatusFilter !== 'ALL' && app.status !== appStatusFilter) return false;
-      if (!appSearchQuery.trim()) return true;
-      const q = appSearchQuery.toLowerCase();
-      return (
-        app.referenceNumber.toLowerCase().includes(q) ||
-        app.personal.fullName.toLowerCase().includes(q) ||
-        app.personal.phone.toLowerCase().includes(q) ||
-        app.loan.productName.toLowerCase().includes(q)
-      );
-    });
-  }, [applications, appSearchQuery, appStatusFilter]);
-
-  const selectedApplication = useMemo(
-    () => applications.find(a => a.id === selectedAppId) || filteredApplications[0] || null,
-    [applications, selectedAppId, filteredApplications]
-  );
-
-  useEffect(() => {
-    if (selectedApplication) {
-      setStatusUpdateDraft(selectedApplication.status);
-      setPublicNoteDraft(selectedApplication.publicNote || '');
-      setSmsCustomDraft(buildApplicantDirectMessage(selectedApplication));
-      setPaidAmountDraft(String(selectedApplication.repaymentLedger?.amountPaid ?? 0));
-      setDeadlineDateDraft(selectedApplication.repaymentLedger?.deadlineDate || '');
-    }
-  }, [selectedApplication?.id]);
-
+  // Status update handler
   const handleUpdateApplicationStatus = async () => {
     if (!selectedApplication || !loggedInStaff) return;
     const nowIso = new Date().toISOString();
-    const prevStatus = selectedApplication.status;
-    const nextStatus = statusUpdateDraft;
-    const updatedNote = publicNoteDraft.trim();
+    const nextStatus = nextStatusDraft;
+    const updatedNote = statusNoteDraft.trim() || getStatusNextSteps(nextStatus);
 
-    let updatedApp = {
+    const updatedApp = {
       ...selectedApplication,
       status: nextStatus,
-      publicNote: updatedNote || selectedApplication.publicNote,
+      publicNote: updatedNote,
       updatedAt: nowIso,
       history: [
-        ...(selectedApplication.history || []),
         {
           id: `h-${Date.now()}`,
-          from: prevStatus,
+          from: selectedApplication.status,
           to: nextStatus,
           by: `${loggedInStaff.name} (${loggedInStaff.role})`,
           at: nowIso,
-          note: updatedNote || `Status updated to ${nextStatus}.`
-        }
+          note: updatedNote
+        },
+        ...(selectedApplication.history || [])
       ]
     };
 
-    // Send Status Update Email
-    const statusEmailSpec = buildEmailMessageSpec('STATUS_UPDATE', updatedApp, {
-      newStatus: nextStatus,
-      infoMessage: updatedNote
-    });
-
-    const newEmailLogs = [...(updatedApp.emailDeliveries || [])];
-    try {
-      const res = await dispatchGmailSmtpEmail({
-        endpointUrl: companySettings.emailBackendUrl,
-        to: statusEmailSpec.to,
-        subject: statusEmailSpec.subject,
-        html: statusEmailSpec.html,
-        text: statusEmailSpec.text,
-        eventType: 'STATUS_UPDATE',
-        referenceNumber: updatedApp.referenceNumber
-      });
-      newEmailLogs.unshift({
-        id: `em-${Date.now()}`,
-        timestamp: nowIso,
-        eventType: `STATUS_UPDATE (${nextStatus})`,
-        recipient: statusEmailSpec.to,
-        status: 'Sent',
-        messageId: res.messageId
-      });
-    } catch (err) {
-      newEmailLogs.unshift({
-        id: `em-${Date.now()}`,
-        timestamp: nowIso,
-        eventType: `STATUS_UPDATE (${nextStatus})`,
-        recipient: statusEmailSpec.to,
-        status: 'Failed',
-        error: err.message
-      });
+    if (companySettings.autoSendStatusEmail && companySettings.emailBackendUrl) {
+      const mail = buildStatusUpdateEmail(updatedApp, nextStatus, updatedNote);
+      const newEmailLogs = [...(updatedApp.emailDeliveries || [])];
+      try {
+        await dispatchGmailSmtpEmail({
+          backendUrl: companySettings.emailBackendUrl,
+          ...mail
+        });
+        newEmailLogs.unshift({
+          id: `em-${Date.now()}`,
+          timestamp: nowIso,
+          to: mail.to,
+          subject: mail.subject,
+          status: 'Sent'
+        });
+      } catch (err) {
+        newEmailLogs.unshift({
+          id: `em-${Date.now()}`,
+          timestamp: nowIso,
+          to: mail.to,
+          subject: mail.subject,
+          status: 'Failed',
+          error: err.message
+        });
+      }
+      updatedApp.emailDeliveries = newEmailLogs;
     }
-    updatedApp.emailDeliveries = newEmailLogs;
 
-    // Optionally send automatic SMS if enabled and configured
     if (companySettings.autoSendStatusSms && companySettings.smsGatewayUrl) {
       const smsText = buildApplicantDirectMessage(updatedApp, updatedNote);
+      const targetPhone = updatedApp.personal.phone || updatedApp.personal.whatsapp;
       const newSmsLogs = [...(updatedApp.smsDeliveries || [])];
       try {
         const smsRes = await dispatchAutomaticSms({
           endpointUrl: companySettings.smsGatewayUrl,
           provider: companySettings.smsProvider,
           senderId: companySettings.smsSenderId,
-          to: updatedApp.personal.phone,
+          to: targetPhone,
           message: smsText,
-          referenceNumber: updatedApp.referenceNumber
+          referenceNumber: updatedApp.referenceNumber,
+          eventType: `STATUS_UPDATE_${nextStatus.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`
         });
         newSmsLogs.unshift({
           id: `sms-${Date.now()}`,
@@ -1864,7 +1914,7 @@ export default function App() {
         newSmsLogs.unshift({
           id: `sms-${Date.now()}`,
           timestamp: nowIso,
-          to: updatedApp.personal.phone,
+          to: targetPhone,
           status: 'Failed',
           error: err.message,
           message: smsText
@@ -1873,22 +1923,58 @@ export default function App() {
       updatedApp.smsDeliveries = newSmsLogs;
     }
 
+    if (companySettings.autoSendStatusWhatsApp && companySettings.whatsappGatewayUrl) {
+      const waText = buildApplicantDirectMessage(updatedApp, updatedNote);
+      const targetPhone = updatedApp.personal.whatsapp || updatedApp.personal.phone;
+      const newWaLogs = [...(updatedApp.whatsappDeliveries || [])];
+      try {
+        const waRes = await dispatchAutomaticWhatsApp({
+          endpointUrl: companySettings.whatsappGatewayUrl,
+          provider: companySettings.whatsappProvider,
+          to: targetPhone,
+          message: waText,
+          referenceNumber: updatedApp.referenceNumber,
+          eventType: `STATUS_UPDATE_${nextStatus.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`
+        });
+        newWaLogs.unshift({
+          id: `wa-${Date.now()}`,
+          timestamp: nowIso,
+          to: waRes.to,
+          status: 'Sent',
+          messageId: waRes.messageId,
+          message: waText
+        });
+      } catch (err) {
+        newWaLogs.unshift({
+          id: `wa-${Date.now()}`,
+          timestamp: nowIso,
+          to: targetPhone,
+          status: 'Failed',
+          error: err.message,
+          message: waText
+        });
+      }
+      updatedApp.whatsappDeliveries = newWaLogs;
+    }
+
     setApplications(prev => prev.map(a => (a.id === updatedApp.id ? updatedApp : a)));
+    setStatusNoteDraft('');
+    setAppActionBanner(`Status updated to "${nextStatus}" for ${updatedApp.referenceNumber}.`);
     appendAuditLog(
       `${loggedInStaff.name} (${loggedInStaff.role})`,
       'STATUS_UPDATE',
       updatedApp.referenceNumber,
-      `Updated status from "${prevStatus}" to "${nextStatus}".`
+      `Changed status to ${nextStatus}.`
     );
 
     try {
       await upsertSupabaseApplication(updatedApp);
     } catch {}
 
-    setAppActionBanner(`Status updated to "${nextStatus}" and applicant notified.`);
-    setTimeout(() => setAppActionBanner(''), 4500);
+    setTimeout(() => setAppActionBanner(''), 5000);
   };
 
+  // Send Automatic SMS handler
   const handleSendAutomaticSmsToApplicant = async () => {
     if (!selectedApplication || !loggedInStaff) return;
     if (!companySettings.smsGatewayUrl) {
@@ -1900,6 +1986,7 @@ export default function App() {
     setIsSendingSms(true);
     const nowIso = new Date().toISOString();
     const messageToSend = smsCustomDraft.trim() || buildApplicantDirectMessage(selectedApplication);
+    const targetPhone = selectedApplication.personal.phone || selectedApplication.personal.whatsapp;
     const newSmsLogs = [...(selectedApplication.smsDeliveries || [])];
 
     try {
@@ -1907,9 +1994,10 @@ export default function App() {
         endpointUrl: companySettings.smsGatewayUrl,
         provider: companySettings.smsProvider,
         senderId: companySettings.smsSenderId,
-        to: selectedApplication.personal.phone,
+        to: targetPhone,
         message: messageToSend,
-        referenceNumber: selectedApplication.referenceNumber
+        referenceNumber: selectedApplication.referenceNumber,
+        eventType: 'DIRECT_AUTOMATIC_SMS'
       });
       newSmsLogs.unshift({
         id: `sms-${Date.now()}`,
@@ -1919,12 +2007,14 @@ export default function App() {
         messageId: res.messageId,
         message: messageToSend
       });
-      setAppActionBanner(`Automatic SMS sent to ${selectedApplication.personal.fullName} (${res.to}).`);
+      setAppActionBanner(
+        `Automatic SMS sent to ${selectedApplication.personal.fullName} (${res.to}).`
+      );
     } catch (err) {
       newSmsLogs.unshift({
         id: `sms-${Date.now()}`,
         timestamp: nowIso,
-        to: selectedApplication.personal.phone,
+        to: targetPhone,
         status: 'Failed',
         error: err.message,
         message: messageToSend
@@ -1942,7 +2032,7 @@ export default function App() {
       `${loggedInStaff.name} (${loggedInStaff.role})`,
       'AUTOMATIC_SMS_SENT',
       updatedApp.referenceNumber,
-      `Dispatched SMS to ${updatedApp.personal.phone}.`
+      `Dispatched automatic SMS to ${targetPhone}.`
     );
 
     try {
@@ -1953,42 +2043,111 @@ export default function App() {
     setTimeout(() => setAppActionBanner(''), 5000);
   };
 
-  const handleAddInternalNote = async () => {
-    if (!selectedApplication || !loggedInStaff || !internalNoteDraft.trim()) return;
+  // Send Automatic WhatsApp handler
+  const handleSendAutomaticWhatsAppToApplicant = async () => {
+    if (!selectedApplication || !loggedInStaff) return;
+    if (!companySettings.whatsappGatewayUrl) {
+      setAppActionBanner('Configure your Automatic WhatsApp Gateway URL in System & Email Config first.');
+      setTimeout(() => setAppActionBanner(''), 5000);
+      return;
+    }
+
+    setIsSendingWhatsApp(true);
     const nowIso = new Date().toISOString();
+    const messageToSend = smsCustomDraft.trim() || buildApplicantDirectMessage(selectedApplication);
+    const targetPhone = selectedApplication.personal.whatsapp || selectedApplication.personal.phone;
+    const newWaLogs = [...(selectedApplication.whatsappDeliveries || [])];
+
+    try {
+      const res = await dispatchAutomaticWhatsApp({
+        endpointUrl: companySettings.whatsappGatewayUrl,
+        provider: companySettings.whatsappProvider,
+        to: targetPhone,
+        message: messageToSend,
+        referenceNumber: selectedApplication.referenceNumber,
+        eventType: 'DIRECT_AUTOMATIC_WHATSAPP'
+      });
+      newWaLogs.unshift({
+        id: `wa-${Date.now()}`,
+        timestamp: nowIso,
+        to: res.to,
+        status: 'Sent',
+        messageId: res.messageId,
+        message: messageToSend
+      });
+      setAppActionBanner(
+        `Automatic WhatsApp sent to ${selectedApplication.personal.fullName} (${res.to}).`
+      );
+    } catch (err) {
+      newWaLogs.unshift({
+        id: `wa-${Date.now()}`,
+        timestamp: nowIso,
+        to: targetPhone,
+        status: 'Failed',
+        error: err.message,
+        message: messageToSend
+      });
+      setAppActionBanner(`Automatic WhatsApp failed: ${err.message}`);
+    }
+
     const updatedApp = {
       ...selectedApplication,
       updatedAt: nowIso,
-      notes: [
-        {
-          id: `n-${Date.now()}`,
-          author: `${loggedInStaff.name} (${loggedInStaff.role})`,
-          timestamp: nowIso,
-          text: internalNoteDraft.trim()
-        },
-        ...(selectedApplication.notes || [])
-      ]
+      whatsappDeliveries: newWaLogs
+    };
+    setApplications(prev => prev.map(a => (a.id === updatedApp.id ? updatedApp : a)));
+    appendAuditLog(
+      `${loggedInStaff.name} (${loggedInStaff.role})`,
+      'AUTOMATIC_WHATSAPP_SENT',
+      updatedApp.referenceNumber,
+      `Dispatched automatic WhatsApp to ${targetPhone}.`
+    );
+
+    try {
+      await upsertSupabaseApplication(updatedApp);
+    } catch {}
+
+    setIsSendingWhatsApp(false);
+    setTimeout(() => setAppActionBanner(''), 5000);
+  };
+
+  // Add internal note handler
+  const handleAddInternalNote = async () => {
+    if (!selectedApplication || !loggedInStaff || !internalNoteDraft.trim()) return;
+    const nowIso = new Date().toISOString();
+    const noteObj = {
+      id: `n-${Date.now()}`,
+      author: `${loggedInStaff.name} (${loggedInStaff.role})`,
+      timestamp: nowIso,
+      text: internalNoteDraft.trim()
+    };
+    const updatedApp = {
+      ...selectedApplication,
+      updatedAt: nowIso,
+      notes: [noteObj, ...(selectedApplication.notes || [])]
     };
     setApplications(prev => prev.map(a => (a.id === updatedApp.id ? updatedApp : a)));
     setInternalNoteDraft('');
+    setAppActionBanner('Internal review note saved.');
     appendAuditLog(
       `${loggedInStaff.name} (${loggedInStaff.role})`,
-      'INTERNAL_NOTE',
+      'INTERNAL_NOTE_ADDED',
       updatedApp.referenceNumber,
-      'Added internal credit officer note.'
+      'Added internal credit note.'
     );
     try {
       await upsertSupabaseApplication(updatedApp);
     } catch {}
+    setTimeout(() => setAppActionBanner(''), 4000);
   };
 
+  // Save repayment ledger handler
   const handleSaveRepaymentLedger = async () => {
     if (!selectedApplication || !loggedInStaff) return;
-    const principal = Number(selectedApplication.loan.amount || 0);
-    const paid = Math.max(0, Number(paidAmountDraft || 0));
-    const remaining = Math.max(0, principal - paid);
-    const fullDone = remaining === 0 && principal > 0;
     const nowIso = new Date().toISOString();
+    const totalLoan = Number(selectedApplication.loan?.amount || 0);
+    const paid = Math.max(0, Number(ledgerAmountPaidDraft) || 0);
+    const remaining = ledgerFullPaymentDone ? 0 : Math.max(0, totalLoan - paid);
 
     const updatedApp = {
       ...selectedApplication,
@@ -1996,60 +2155,113 @@ export default function App() {
       repaymentLedger: {
         amountPaid: paid,
         remainingBalance: remaining,
-        fullPaymentDone: fullDone,
-        deadlineDate: deadlineDateDraft
+        fullPaymentDone: ledgerFullPaymentDone || remaining === 0,
+        deadlineDate: ledgerDeadlineDraft
       }
     };
+
     setApplications(prev => prev.map(a => (a.id === updatedApp.id ? updatedApp : a)));
+    setAppActionBanner('Repayment ledger updated.');
     appendAuditLog(
       `${loggedInStaff.name} (${loggedInStaff.role})`,
-      'REPAYMENT_LEDGER_UPDATE',
+      'REPAYMENT_LEDGER_UPDATED',
       updatedApp.referenceNumber,
-      `Updated paid amount to ${formatGHS(paid)}, remaining ${formatGHS(remaining)}.`
+      `Paid: ${formatGHS(paid)}, Remaining: ${formatGHS(remaining)}.`
     );
     try {
       await upsertSupabaseApplication(updatedApp);
     } catch {}
-    setAppActionBanner('Repayment ledger & deadline saved.');
-    setTimeout(() => setAppActionBanner(''), 3500);
+    setTimeout(() => setAppActionBanner(''), 4000);
   };
 
+  // Delete application handler
   const handleDeleteApplication = async appToDelete => {
-    if (!appToDelete || !loggedInStaff) return;
+    if (!appToDelete || !loggedInStaff || loggedInStaff.role !== 'Administrator') return;
     setApplications(prev => prev.filter(a => a.id !== appToDelete.id));
+    if (selectedAppId === appToDelete.id) {
+      setSelectedAppId(null);
+    }
     appendAuditLog(
       `${loggedInStaff.name} (${loggedInStaff.role})`,
       'APPLICATION_DELETED',
       appToDelete.referenceNumber,
-      `Deleted application record for ${appToDelete.personal.fullName}.`
+      `Deleted application for ${appToDelete.personal?.fullName || 'Applicant'}.`
     );
     try {
       await deleteSupabaseApplication(appToDelete.id);
     } catch {}
-    setAppActionBanner(`Application ${appToDelete.referenceNumber} removed.`);
-    setTimeout(() => setAppActionBanner(''), 3500);
   };
 
+  // Add & Delete Staff handlers
+  const handleAddStaffMember = e => {
+    e.preventDefault();
+    if (!loggedInStaff || loggedInStaff.role !== 'Administrator') return;
+    if (!newStaffName.trim() || !newStaffEmail.trim() || !newStaffPassword.trim()) {
+      setStaffMgmtBanner('Please enter name, email, and password for the staff member.');
+      return;
+    }
+    const created = {
+      id: `st-${Date.now()}`,
+      name: newStaffName.trim(),
+      email: newStaffEmail.trim(),
+      password: newStaffPassword,
+      role: newStaffRole,
+      active: true
+    };
+    setStaffMembers(prev => [...prev, created]);
+    setNewStaffName('');
+    setNewStaffEmail('');
+    setNewStaffPassword('');
+    setStaffMgmtBanner(`Added ${created.name} (${created.role}).`);
+    appendAuditLog(
+      `${loggedInStaff.name} (${loggedInStaff.role})`,
+      'STAFF_CREATED',
+      created.email,
+      `Created ${created.role} account for ${created.name}.`
+    );
+  };
+
+  const handleDeleteStaffMember = staffMember => {
+    if (!staffMember || !loggedInStaff || loggedInStaff.role !== 'Administrator') return;
+    if (staffMember.id === loggedInStaff.id) {
+      setStaffMgmtBanner('You cannot delete your own currently logged-in account.');
+      return;
+    }
+    const adminCount = staffMembers.filter(s => s.role === 'Administrator').length;
+    if (staffMember.role === 'Administrator' && adminCount <= 1) {
+      setStaffMgmtBanner('At least one Administrator account must remain active.');
+      return;
+    }
+    setStaffMembers(prev => prev.filter(s => s.id !== staffMember.id));
+    setStaffMgmtBanner(`Removed staff account for ${staffMember.name}.`);
+    appendAuditLog(
+      `${loggedInStaff.name} (${loggedInStaff.role})`,
+      'STAFF_DELETED',
+      staffMember.email,
+      `Deleted staff account for ${staffMember.name}.`
+    );
+  };
+
+  // Gateway test handlers
   const handleTestEmailRelay = async () => {
-    setEmailTestStatus({ type: 'loading', text: 'Sending test email via Gmail SMTP relay...' });
+    if (!companySettings.emailBackendUrl) {
+      setEmailTestStatus({ type: 'error', text: 'Enter an Email Relay URL first.' });
+      return;
+    }
+    setEmailTestStatus({ type: 'loading', text: 'Sending test email via relay...' });
     try {
-      const res = await dispatchGmailSmtpEmail({
-        endpointUrl: companySettings.emailBackendUrl,
-        to: companySettings.internalNotificationEmail,
-        subject: 'Power Capital — SMTP Relay Connection Test',
+      await dispatchGmailSmtpEmail({
+        backendUrl: companySettings.emailBackendUrl,
+        to: companySettings.adminNotificationEmail || 'powercapitalloans@gmail.com',
+        subject: 'POWER CAPITAL — Email Relay Test',
         html: buildPowerCapitalHtmlEmail({
-          title: 'SMTP Connection Test',
+          title: 'Email Relay Test',
           badgeText: 'System Test',
-          bodyHtml: '<p>Your Power Capital Gmail SMTP relay is active and delivering messages properly.</p>'
+          bodyHtml: '<p>Your Power Capital Gmail SMTP relay is working properly.</p>'
         }),
-        text: 'Your Power Capital Gmail SMTP relay is active and delivering messages properly.',
-        eventType: 'TEST_EMAIL',
-        referenceNumber: 'SYSTEM-TEST'
+        text: 'Your Power Capital Gmail SMTP relay is working properly.'
       });
-      setEmailTestStatus({
-        type: 'success',
-        text: `Test email delivered successfully (Message ID: ${res.messageId}).`
-      });
+      setEmailTestStatus({ type: 'success', text: 'Test email dispatched successfully.' });
     } catch (err) {
       setEmailTestStatus({ type: 'error', text: err.message });
     }
@@ -2057,18 +2269,19 @@ export default function App() {
 
   const handleTestSmsGateway = async () => {
     if (!companySettings.smsGatewayUrl) {
-      setSmsTestStatus({ type: 'error', text: 'Enter your Automatic SMS Gateway Webhook URL first.' });
+      setSmsTestStatus({ type: 'error', text: 'Enter your Automatic SMS Gateway URL first.' });
       return;
     }
-    setSmsTestStatus({ type: 'loading', text: 'Sending test SMS through gateway...' });
+    setSmsTestStatus({ type: 'loading', text: 'Sending test SMS via gateway...' });
     try {
       const res = await dispatchAutomaticSms({
         endpointUrl: companySettings.smsGatewayUrl,
         provider: companySettings.smsProvider,
         senderId: companySettings.smsSenderId,
-        to: companySettings.whatsapp || '0598509033',
+        to: companySettings.telephone || '0200842320',
         message: 'POWER CAPITAL: Automatic SMS gateway test message successful.',
-        referenceNumber: 'SMS-TEST'
+        referenceNumber: 'SMS-TEST',
+        eventType: 'TEST_SMS'
       });
       setSmsTestStatus({
         type: 'success',
@@ -2079,899 +2292,750 @@ export default function App() {
     }
   };
 
-  // ==========================================================================
-  // 5. RENDER NAVIGATION & VIEWS
-  // ==========================================================================
+  const handleTestWhatsAppGateway = async () => {
+    if (!companySettings.whatsappGatewayUrl) {
+      setWhatsappTestStatus({
+        type: 'error',
+        text: 'Enter your Automatic WhatsApp Gateway Webhook URL first.'
+      });
+      return;
+    }
+    setWhatsappTestStatus({ type: 'loading', text: 'Sending test WhatsApp via gateway...' });
+    try {
+      const res = await dispatchAutomaticWhatsApp({
+        endpointUrl: companySettings.whatsappGatewayUrl,
+        provider: companySettings.whatsappProvider,
+        to: companySettings.whatsapp || '0598509033',
+        message: 'POWER CAPITAL: Automatic WhatsApp gateway test message successful.',
+        referenceNumber: 'WA-TEST',
+        eventType: 'TEST_WHATSAPP'
+      });
+      setWhatsappTestStatus({
+        type: 'success',
+        text: `Test WhatsApp sent to ${res.to} (ID: ${res.messageId}).`
+      });
+    } catch (err) {
+      setWhatsappTestStatus({ type: 'error', text: err.message });
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-[#070707] text-zinc-100 font-sans selection:bg-[#D4AF37] selection:text-black">
+    <div className="min-h-screen bg-[#070707] text-zinc-100 flex flex-col">
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-40 bg-[#0A0A0A]/95 backdrop-blur-md border-b border-[#D4AF37]/25">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-18 py-3 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 bg-[#0B0B0B]/95 backdrop-blur border-b border-zinc-800/90">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <button
-            onClick={() => setActiveView('home')}
-            className="flex items-center gap-3 text-left group focus:outline-none"
+            onClick={() => setActivePage('home')}
+            className="text-left focus:outline-none"
           >
-            <PowerCapitalLogo size="md" />
-            <div>
-              <div className="text-lg sm:text-xl font-black tracking-wider text-white">
-                POWER <span className="text-[#D4AF37]">CAPITAL</span>
-              </div>
-              <div className="text-[11px] italic text-[#F5D77F]/90">Building Wealth with Trust</div>
-            </div>
+            <PowerCapitalLogo size="sm" showTagline={true} />
           </button>
 
-          <nav className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          <nav className="flex items-center gap-1 sm:gap-2">
             {[
               { id: 'home', label: 'Home' },
               { id: 'apply', label: 'Apply Now' },
               { id: 'track', label: 'Track Loan' },
               { id: 'staff', label: 'Staff Portal' }
-            ].map(nav => (
+            ].map(item => (
               <button
-                key={nav.id}
-                onClick={() => setActiveView(nav.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all ${
-                  activeView === nav.id
-                    ? 'bg-[#D4AF37] text-black shadow-[0_0_20px_rgba(212,175,55,0.35)]'
-                    : 'text-zinc-300 hover:text-white hover:bg-white/5'
+                key={item.id}
+                onClick={() => setActivePage(item.id)}
+                className={`px-3 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold transition ${
+                  activePage === item.id
+                    ? 'bg-[#D4AF37] text-black shadow-[0_0_16px_rgba(212,175,55,0.35)]'
+                    : 'text-zinc-300 hover:text-white hover:bg-zinc-900'
                 }`}
               >
-                {nav.label}
+                {item.label}
               </button>
             ))}
           </nav>
         </div>
       </header>
 
-      {/* ==================================================================== */}
-      {/* VIEW 1: HOMEPAGE                                                     */}
-      {/* ==================================================================== */}
-      {activeView === 'home' && (
-        <main>
-          {/* Hero Section */}
-          <section className="relative overflow-hidden border-b border-zinc-800/80 bg-gradient-to-b from-[#11100A] via-[#080808] to-[#070707]">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 lg:py-16 grid lg:grid-cols-12 gap-10 items-center">
-              <div className="lg:col-span-7 space-y-6">
-                <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#D4AF37]/10 border border-[#D4AF37]/40 text-[#F5D77F] text-xs font-semibold">
+      {/* Main Content */}
+      <main className="flex-1">
+        {/* HOME PAGE */}
+        {activePage === 'home' && (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-14 space-y-14">
+            <section className="grid lg:grid-cols-12 gap-8 items-center">
+              <div className="lg:col-span-7 space-y-5">
+                <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#D4AF37]/10 border border-[#D4AF37]/30 text-[#F5D77F] text-xs font-semibold">
                   <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
                   Trusted Ghanaian Financial Solutions
                 </div>
-
                 <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight text-white leading-[1.08]">
                   Fast, Transparent Loans Built for{' '}
                   <span className="text-[#D4AF37]">Individuals &amp; Businesses</span>
                 </h1>
-
                 <p className="text-zinc-300 text-base sm:text-lg max-w-2xl leading-relaxed">
-                  Apply online in minutes, receive an instant application reference number, and track your
-                  credit review from submission to disbursement.
+                  Apply online in minutes, receive an instant application reference number, and track
+                  your credit review from submission to disbursement.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button
-                    onClick={() => startApplicationWithProduct(products[0])}
-                    className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#D4AF37] hover:bg-[#e0bd48] text-black font-extrabold text-sm sm:text-base transition-all shadow-[0_8px_28px_rgba(212,175,55,0.28)]"
+                    onClick={() => {
+                      setSubmittedRecord(null);
+                      setWizardStep(1);
+                      setActivePage('apply');
+                    }}
+                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-black font-extrabold text-sm transition"
                   >
                     Start Loan Application
                     <ArrowRight className="w-4 h-4" />
                   </button>
-
                   <button
-                    onClick={() => setActiveView('track')}
-                    className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-white font-bold text-sm sm:text-base transition-all"
+                    onClick={() => setActivePage('track')}
+                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-white font-bold text-sm transition"
                   >
                     Track Application Status
                   </button>
-
                   <button
-                    onClick={() => downloadHardcopyFormFile({ personal: {}, products })}
-                    className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl bg-[#14120B] hover:bg-[#1f1c11] border border-[#D4AF37]/45 text-[#F5D77F] font-bold text-sm transition-all"
+                    onClick={() =>
+                      downloadHardcopyFormFile({
+                        personal: formPersonal,
+                        products,
+                        referenceNumber: ''
+                      })
+                    }
+                    className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 text-zinc-200 font-semibold text-xs sm:text-sm transition"
                   >
                     <Download className="w-4 h-4 text-[#D4AF37]" />
                     Download Hardcopy Form
                   </button>
                 </div>
-
-                <div className="grid grid-cols-3 gap-4 pt-4 border-t border-zinc-800/80 max-w-xl">
-                  <div>
-                    <div className="text-xl sm:text-2xl font-black text-[#D4AF37]">3 Months</div>
-                    <div className="text-xs text-zinc-400">Standard Fixed Tenor</div>
-                  </div>
-                  <div>
-                    <div className="text-xl sm:text-2xl font-black text-white">5% / mo</div>
-                    <div className="text-xs text-zinc-400">Transparent Monthly Rate</div>
-                  </div>
-                  <div>
-                    <div className="text-xl sm:text-2xl font-black text-emerald-400">1% Fee</div>
-                    <div className="text-xs text-zinc-400">One-Time Processing</div>
-                  </div>
-                </div>
               </div>
 
-              {/* Hero Image & Interactive Loan Estimator */}
-              <div className="lg:col-span-5 space-y-5">
-                <div className="relative rounded-2xl overflow-hidden border border-[#D4AF37]/40 bg-zinc-900 shadow-2xl">
+              <div className="lg:col-span-5 space-y-4">
+                <div className="rounded-2xl overflow-hidden border border-zinc-800 bg-[#101010] shadow-2xl">
                   <img
                     src="/3f361259-83b1-49ec-8888-b776f685292f.jpg"
-                    alt="Power Capital Ghanaian Entrepreneur"
+                    alt="Power Capital business owner in Ghana"
                     className="w-full h-80 sm:h-96 object-cover object-top"
-                    onError={e => {
-                      e.currentTarget.style.display = 'none';
-                    }}
                   />
-                  <div className="p-4 bg-gradient-to-r from-[#111111] to-[#1A160B] border-t border-[#D4AF37]/30 flex items-center justify-between">
+                  <div className="p-4 border-t border-zinc-800/90 flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-xs uppercase tracking-wider text-[#D4AF37] font-bold">
-                        POWER CAPITAL — Building Wealth with Trust
+                      <div className="text-[11px] font-extrabold tracking-wider uppercase text-[#D4AF37]">
+                        POWER CAPITAL — BUILDING WEALTH WITH TRUST
                       </div>
-                      <div className="text-xs text-zinc-300 mt-0.5">
+                      <div className="text-xs text-zinc-400 mt-0.5">
                         Empowering salaried workers, traders &amp; SMEs across Ghana
                       </div>
                     </div>
-                    <Award className="w-6 h-6 text-[#D4AF37] shrink-0" />
+                    <Award className="w-5 h-5 text-[#D4AF37] shrink-0" />
                   </div>
                 </div>
 
                 {/* Interactive Loan Estimator */}
-                <div className="rounded-2xl bg-[#111111] border border-zinc-800 p-5 shadow-xl">
-                  <div className="flex items-center justify-between mb-4">
+                <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-5 space-y-4">
+                  <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#D4AF37]">
                       <Calculator className="w-4 h-4" />
                       Interactive Loan Estimator
                     </div>
-                    <span className="text-[11px] text-zinc-400">Instant Breakdown</span>
+                    <span className="text-[11px] text-zinc-400">3-Month Fixed Tenor</span>
                   </div>
 
-                  <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-3 text-xs">
                     <div>
-                      <label className="block text-xs text-zinc-400 mb-1">Loan Category</label>
+                      <label className="block text-zinc-400 mb-1">Loan Product</label>
                       <select
-                        value={calcProductId}
-                        onChange={e => {
-                          const prod = products.find(p => p.id === e.target.value) || products[0];
-                          setCalcProductId(prod.id);
-                          setCalcAmount(prod.minAmount);
-                          setCalcMonths(prod.minMonths || 3);
-                        }}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
+                        value={estProductId}
+                        onChange={e => setEstProductId(e.target.value)}
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-white"
                       >
                         {products.map(p => (
                           <option key={p.id} value={p.id}>
-                            {p.name} (GHS {p.minAmount.toLocaleString()} – GHS {p.maxAmount.toLocaleString()})
+                            {p.name}
                           </option>
                         ))}
                       </select>
                     </div>
-
                     <div>
-                      <div className="flex justify-between text-xs mb-1">
-                        <span className="text-zinc-400">Loan Amount</span>
-                        <span className="font-bold text-[#D4AF37]">{formatGHS(calcAmount)}</span>
-                      </div>
+                      <label className="block text-zinc-400 mb-1">
+                        Amount ({formatGHS(selectedEstProduct?.minAmount)} –{' '}
+                        {formatGHS(selectedEstProduct?.maxAmount)})
+                      </label>
                       <input
-                        type="range"
-                        min={activeCalcProduct?.minAmount || 500}
-                        max={activeCalcProduct?.maxAmount || 10000}
+                        type="number"
+                        min={selectedEstProduct?.minAmount}
+                        max={selectedEstProduct?.maxAmount}
                         step={100}
-                        value={calcAmount}
-                        onChange={e => setCalcAmount(Number(e.target.value))}
-                        className="w-full accent-[#D4AF37]"
+                        value={estAmount}
+                        onChange={e => setEstAmount(e.target.value)}
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-white"
                       />
                     </div>
-
-                    <div className="grid grid-cols-2 gap-3 bg-zinc-950/90 border border-zinc-800/90 rounded-xl p-3.5">
-                      <div>
-                        <div className="text-[11px] text-zinc-400">Estimated Monthly</div>
-                        <div className="text-lg font-black text-[#D4AF37]">
-                          {formatGHS(calcBreakdown.monthlyInstallment)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-zinc-400">Total Repayment ({calcMonths} mo)</div>
-                        <div className="text-lg font-black text-white">
-                          {formatGHS(calcBreakdown.totalRepayment)}
-                        </div>
-                      </div>
-                    </div>
                   </div>
-                </div>
-              </div>
-            </div>
-          </section>
 
-          {/* Loan Categories Grid */}
-          <section className="max-w-7xl mx-auto px-4 sm:px-6 py-14">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-              <div>
-                <div className="text-xs font-extrabold uppercase tracking-widest text-[#D4AF37]">
-                  Tailored Credit Facilities
-                </div>
-                <h2 className="text-2xl sm:text-3xl font-black text-white mt-1">
-                  Approved Loan Products &amp; Terms
-                </h2>
-              </div>
-              <button
-                onClick={() => openPrintableHardcopyForm({ personal: {}, products })}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200"
-              >
-                <Printer className="w-4 h-4 text-[#D4AF37]" />
-                Print Blank Hardcopy Form
-              </button>
-            </div>
-
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {products.map(product => (
-                <div
-                  key={product.id}
-                  className="rounded-2xl bg-[#101010] border border-zinc-800 hover:border-[#D4AF37]/60 p-6 flex flex-col justify-between transition-all"
-                >
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="px-3 py-1 rounded-full bg-[#D4AF37]/15 text-[#F5D77F] text-xs font-bold">
-                        {product.minMonths} Months Tenor
-                      </span>
-                      <span className="text-xs text-zinc-400 font-semibold">
-                        {product.monthlyRate}% / mo
-                      </span>
-                    </div>
-
+                  <div className="rounded-xl bg-zinc-950 border border-zinc-800/90 p-3.5 flex items-center justify-between">
                     <div>
-                      <h3 className="text-xl font-black text-white">{product.name}</h3>
-                      <p className="text-sm text-zinc-400 mt-1">{product.tagline}</p>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800/80">
-                      <div className="text-xs text-zinc-400">Available Facility Range</div>
-                      <div className="text-lg font-black text-[#D4AF37] mt-0.5">
-                        GHS {product.minAmount.toLocaleString()} – GHS {product.maxAmount.toLocaleString()}
+                      <div className="text-[11px] text-zinc-400">Est. Monthly Repayment</div>
+                      <div className="text-lg font-black text-[#D4AF37]">
+                        {formatGHS(estimateSummary.monthlyInstallment)}
                       </div>
                     </div>
-
-                    <ul className="space-y-2">
-                      {(product.features || []).map((feat, idx) => (
-                        <li key={idx} className="flex items-center gap-2 text-xs text-zinc-300">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                          <span>{feat}</span>
-                        </li>
-                      ))}
-                    </ul>
+                    <div className="text-right">
+                      <div className="text-[11px] text-zinc-400">Total Repayment (3 mos)</div>
+                      <div className="text-sm font-extrabold text-white">
+                        {formatGHS(estimateSummary.totalRepayment)}
+                      </div>
+                    </div>
                   </div>
-
-                  <button
-                    onClick={() => startApplicationWithProduct(product)}
-                    className="mt-6 w-full py-3 rounded-xl bg-[#D4AF37] hover:bg-[#e5c14b] text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-all"
-                  >
-                    Apply for {product.name}
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-        </main>
-      )}
-
-      {/* ==================================================================== */}
-      {/* VIEW 2: MULTI-STEP ONLINE LOAN APPLICATION WIZARD                    */}
-      {/* ==================================================================== */}
-      {activeView === 'apply' && (
-        <main className="max-w-4xl mx-auto px-4 sm:px-6 py-10">
-          {submittedReceipt ? (
-            <div className="rounded-2xl bg-[#101010] border border-[#D4AF37]/50 p-6 sm:p-10 space-y-6 shadow-2xl">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center">
-                  <CheckCircle2 className="w-7 h-7 text-emerald-400" />
-                </div>
-                <div>
-                  <div className="text-xs uppercase tracking-wider text-emerald-400 font-bold">
-                    Application Submitted Successfully
-                  </div>
-                  <h1 className="text-2xl sm:text-3xl font-black text-white">
-                    Reference: <span className="text-[#D4AF37]">{submittedReceipt.referenceNumber}</span>
-                  </h1>
                 </div>
               </div>
+            </section>
 
-              <p className="text-sm text-zinc-300 leading-relaxed">
-                Thank you, <strong>{submittedReceipt.personal.fullName}</strong>. Your{' '}
-                <strong>{submittedReceipt.loan.productName}</strong> application for{' '}
-                <strong>{formatGHS(submittedReceipt.loan.amount)}</strong> has been received and synced to our
-                credit review team.
-              </p>
-
-              <div className="grid sm:grid-cols-2 gap-4 bg-zinc-950 border border-zinc-800 rounded-xl p-4 text-xs">
-                <div>
-                  <span className="text-zinc-400 block">Applicant Name</span>
-                  <span className="font-bold text-white">{submittedReceipt.personal.fullName}</span>
-                </div>
-                <div>
-                  <span className="text-zinc-400 block">Loan Facility &amp; Amount</span>
-                  <span className="font-bold text-[#D4AF37]">
-                    {submittedReceipt.loan.productName} — {formatGHS(submittedReceipt.loan.amount)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-zinc-400 block">Guarantor</span>
-                  <span className="font-bold text-white">
-                    {submittedReceipt.guarantor?.fullName} ({submittedReceipt.guarantor?.phone})
-                  </span>
-                </div>
-                <div>
-                  <span className="text-zinc-400 block">Current Status</span>
-                  <span className="font-bold text-emerald-400">{submittedReceipt.status}</span>
-                </div>
+            {/* Loan Products Grid */}
+            <section className="space-y-5">
+              <div>
+                <h2 className="text-2xl font-black text-white">Loan Facilities</h2>
+                <p className="text-sm text-zinc-400">
+                  Clear terms across personal, emergency, salary, SME, and business lending.
+                </p>
               </div>
-
-              <div className="flex flex-wrap gap-3 pt-2">
-                <button
-                  onClick={() => {
-                    setTrackRefInput(submittedReceipt.referenceNumber);
-                    setTrackedApplication(submittedReceipt);
-                    setActiveView('track');
-                  }}
-                  className="px-5 py-3 rounded-xl bg-[#D4AF37] text-black font-extrabold text-sm"
-                >
-                  Track This Application
-                </button>
-                <button
-                  onClick={() =>
-                    downloadHardcopyFormFile({
-                      personal: submittedReceipt.personal,
-                      products,
-                      referenceNumber: submittedReceipt.referenceNumber
-                    })
-                  }
-                  className="px-5 py-3 rounded-xl bg-zinc-900 border border-zinc-700 text-white font-bold text-sm inline-flex items-center gap-2"
-                >
-                  <Download className="w-4 h-4 text-[#D4AF37]" />
-                  Download Hardcopy Form
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 sm:p-8 shadow-2xl space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800 pb-5">
-                <div>
-                  <div className="text-xs font-extrabold uppercase tracking-wider text-[#D4AF37]">
-                    Online Loan Application
-                  </div>
-                  <h1 className="text-2xl font-black text-white mt-0.5">
-                    Step {wizardStep} of 5 —{' '}
-                    {wizardStep === 1
-                      ? 'Personal Information'
-                      : wizardStep === 2
-                      ? 'Employment & Income'
-                      : wizardStep === 3
-                      ? 'Loan & Disbursement'
-                      : wizardStep === 4
-                      ? 'Guarantor Details'
-                      : 'Review & Declaration'}
-                  </h1>
-                </div>
-                <button
-                  onClick={() => downloadHardcopyFormFile({ personal: formPersonal, products })}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-zinc-950 border border-[#D4AF37]/40 text-xs font-bold text-[#F5D77F]"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#D4AF37]" />
-                  Prefer Paper? Download Form
-                </button>
-              </div>
-
-              {/* Progress Steps */}
-              <div className="grid grid-cols-5 gap-2">
-                {[1, 2, 3, 4, 5].map(stepNum => (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {products.map(prod => (
                   <div
-                    key={stepNum}
-                    className={`h-2 rounded-full transition-all ${
-                      stepNum <= wizardStep ? 'bg-[#D4AF37]' : 'bg-zinc-800'
-                    }`}
-                  />
+                    key={prod.id}
+                    className="rounded-2xl bg-[#101010] border border-zinc-800 hover:border-[#D4AF37]/50 p-5 flex flex-col justify-between gap-4 transition"
+                  >
+                    <div className="space-y-2">
+                      <div className="text-base font-extrabold text-white">{prod.name}</div>
+                      <p className="text-xs text-zinc-400 leading-relaxed">{prod.tagline}</p>
+                      <ul className="space-y-1 pt-1 text-xs text-zinc-300">
+                        {prod.features.map((f, idx) => (
+                          <li key={idx} className="flex items-center gap-2">
+                            <Check className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                            <span>{f}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setFormLoan(prev => ({
+                          ...prev,
+                          productId: prod.id,
+                          amount: prod.minAmount
+                        }));
+                        setSubmittedRecord(null);
+                        setWizardStep(1);
+                        setActivePage('apply');
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-zinc-900 hover:bg-[#D4AF37] hover:text-black border border-zinc-700 text-xs font-extrabold transition"
+                    >
+                      Apply for {prod.name}
+                    </button>
+                  </div>
                 ))}
               </div>
+            </section>
+          </div>
+        )}
 
-              {/* STEP 1: PERSONAL */}
-              {wizardStep === 1 && (
-                <div className="grid sm:grid-cols-2 gap-4">
+        {/* APPLY NOW WIZARD */}
+        {activePage === 'apply' && (
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10">
+            {submittedRecord ? (
+              <div className="rounded-2xl bg-[#101010] border border-[#D4AF37]/50 p-6 sm:p-8 space-y-5">
+                <div className="flex items-center gap-3 text-emerald-400">
+                  <CheckCircle2 className="w-7 h-7" />
+                  <h2 className="text-2xl font-black text-white">Application Submitted</h2>
+                </div>
+                <p className="text-sm text-zinc-300">
+                  Save your reference number below to track your application status at any time.
+                </p>
+                <div className="rounded-xl bg-zinc-950 border border-[#D4AF37]/40 p-4 flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Full Legal Name *</label>
-                    <input
-                      type="text"
-                      value={formPersonal.fullName}
-                      onChange={e => setFormPersonal({ ...formPersonal, fullName: e.target.value })}
-                      placeholder="e.g., Kwabena Mensah"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                    {wizardErrors.fullName && (
-                      <p className="text-xs text-red-400 mt-1">{wizardErrors.fullName}</p>
-                    )}
+                    <div className="text-xs text-zinc-400">Reference Number</div>
+                    <div className="text-xl font-black text-[#D4AF37]">
+                      {submittedRecord.referenceNumber}
+                    </div>
                   </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Ghana Card Number *</label>
-                    <input
-                      type="text"
-                      value={formPersonal.ghanaCard}
-                      onChange={e => setFormPersonal({ ...formPersonal, ghanaCard: e.target.value })}
-                      placeholder="GHA-XXXXXXXXX-X"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                    {wizardErrors.ghanaCard && (
-                      <p className="text-xs text-red-400 mt-1">{wizardErrors.ghanaCard}</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Active Phone Number *</label>
-                    <input
-                      type="tel"
-                      value={formPersonal.phone}
-                      onChange={e => setFormPersonal({ ...formPersonal, phone: e.target.value })}
-                      placeholder="024XXXXXXX"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                    {wizardErrors.phone && <p className="text-xs text-red-400 mt-1">{wizardErrors.phone}</p>}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">WhatsApp Number</label>
-                    <input
-                      type="tel"
-                      value={formPersonal.whatsapp}
-                      onChange={e => setFormPersonal({ ...formPersonal, whatsapp: e.target.value })}
-                      placeholder="059XXXXXXX"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Email Address *</label>
-                    <input
-                      type="email"
-                      value={formPersonal.email}
-                      onChange={e => setFormPersonal({ ...formPersonal, email: e.target.value })}
-                      placeholder="you@example.com"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                    {wizardErrors.email && <p className="text-xs text-red-400 mt-1">{wizardErrors.email}</p>}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Date of Birth</label>
-                    <input
-                      type="date"
-                      value={formPersonal.dob}
-                      onChange={e => setFormPersonal({ ...formPersonal, dob: e.target.value })}
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Region</label>
-                    <select
-                      value={formPersonal.region}
-                      onChange={e => setFormPersonal({ ...formPersonal, region: e.target.value })}
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    >
-                      {GHANA_REGIONS.map(reg => (
-                        <option key={reg} value={reg}>
-                          {reg}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">City / Town *</label>
-                    <input
-                      type="text"
-                      value={formPersonal.town}
-                      onChange={e => setFormPersonal({ ...formPersonal, town: e.target.value })}
-                      placeholder="e.g., Accra, Kumasi, Bolgatanga"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                    {wizardErrors.town && <p className="text-xs text-red-400 mt-1">{wizardErrors.town}</p>}
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs text-zinc-400 mb-1">Residential Address / Landmark</label>
-                    <input
-                      type="text"
-                      value={formPersonal.address}
-                      onChange={e => setFormPersonal({ ...formPersonal, address: e.target.value })}
-                      placeholder="House number, street name, or digital address"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
+                  <div className="text-right">
+                    <div className="text-xs text-zinc-400">Requested Amount</div>
+                    <div className="text-lg font-extrabold text-white">
+                      {formatGHS(submittedRecord.loan.amount)}
+                    </div>
                   </div>
                 </div>
-              )}
-
-              {/* STEP 2: EMPLOYMENT */}
-              {wizardStep === 2 && (
-                <div className="grid sm:grid-cols-2 gap-4">
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    onClick={() => {
+                      setTrackQuery(submittedRecord.referenceNumber);
+                      setTrackResult(submittedRecord);
+                      setTrackSearched(true);
+                      setActivePage('track');
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-[#D4AF37] text-black font-extrabold text-xs"
+                  >
+                    Track This Application
+                  </button>
+                  <button
+                    onClick={() =>
+                      openPrintableHardcopyForm({
+                        personal: submittedRecord.personal,
+                        products,
+                        referenceNumber: submittedRecord.referenceNumber
+                      })
+                    }
+                    className="px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white font-bold text-xs"
+                  >
+                    Print Application Form
+                  </button>
+                  <button
+                    onClick={() => {
+                      setSubmittedRecord(null);
+                      setWizardStep(1);
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-300 font-bold text-xs"
+                  >
+                    Submit Another Application
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleSubmitApplication}
+                className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 sm:p-8 space-y-6"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
                   <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Employment Status</label>
-                    <select
-                      value={formEmployment.status}
-                      onChange={e => setFormEmployment({ ...formEmployment, status: e.target.value })}
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    >
-                      <option value="Salaried Employee">Salaried Employee</option>
-                      <option value="Business owner">Business Owner / Trader</option>
-                      <option value="Self-Employed">Self-Employed Professional</option>
-                      <option value="Civil / Public Servant">Civil / Public Servant</option>
-                    </select>
+                    <h1 className="text-2xl font-black text-white">Loan Application</h1>
+                    <p className="text-xs text-zinc-400 mt-1">
+                      Step {wizardStep} of 5
+                    </p>
                   </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Employer / Business Name *</label>
-                    <input
-                      type="text"
-                      value={formEmployment.employerName}
-                      onChange={e => setFormEmployment({ ...formEmployment, employerName: e.target.value })}
-                      placeholder="Company or Enterprise Name"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                    {wizardErrors.employerName && (
-                      <p className="text-xs text-red-400 mt-1">{wizardErrors.employerName}</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Occupation / Role *</label>
-                    <input
-                      type="text"
-                      value={formEmployment.occupation}
-                      onChange={e => setFormEmployment({ ...formEmployment, occupation: e.target.value })}
-                      placeholder="e.g., Teacher, Merchant, Nurse"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                    {wizardErrors.occupation && (
-                      <p className="text-xs text-red-400 mt-1">{wizardErrors.occupation}</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Net Monthly Income (GHS) *</label>
-                    <input
-                      type="number"
-                      value={formEmployment.monthlyIncome}
-                      onChange={e => setFormEmployment({ ...formEmployment, monthlyIncome: e.target.value })}
-                      placeholder="e.g., 4500"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                    {wizardErrors.monthlyIncome && (
-                      <p className="text-xs text-red-400 mt-1">{wizardErrors.monthlyIncome}</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Monthly Expenses (GHS)</label>
-                    <input
-                      type="number"
-                      value={formEmployment.monthlyExpenses}
-                      onChange={e => setFormEmployment({ ...formEmployment, monthlyExpenses: e.target.value })}
-                      placeholder="e.g., 1500"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Years in Role / Business</label>
-                    <input
-                      type="text"
-                      value={formEmployment.yearsInRole}
-                      onChange={e => setFormEmployment({ ...formEmployment, yearsInRole: e.target.value })}
-                      placeholder="e.g., 3"
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, 4, 5].map(s => (
+                      <span
+                        key={s}
+                        className={`w-7 h-7 rounded-full text-xs font-extrabold flex items-center justify-center ${
+                          wizardStep === s
+                            ? 'bg-[#D4AF37] text-black'
+                            : wizardStep > s
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                            : 'bg-zinc-900 text-zinc-500'
+                        }`}
+                      >
+                        {s}
+                      </span>
+                    ))}
                   </div>
                 </div>
-              )}
 
-              {/* STEP 3: LOAN & DISBURSEMENT */}
-              {wizardStep === 3 && (
-                <div className="space-y-4">
-                  <div className="grid sm:grid-cols-2 gap-4">
+                {formErrors.length > 0 && (
+                  <div className="rounded-xl bg-red-500/10 border border-red-500/40 p-4 text-xs text-red-200 space-y-1">
+                    {formErrors.map((err, i) => (
+                      <div key={i}>• {err}</div>
+                    ))}
+                  </div>
+                )}
+
+                {wizardStep === 1 && (
+                  <div className="grid sm:grid-cols-2 gap-4 text-xs">
                     <div>
-                      <label className="block text-xs text-zinc-400 mb-1">Loan Product *</label>
+                      <label className="block text-zinc-400 mb-1">Full Legal Name *</label>
+                      <input
+                        type="text"
+                        value={formPersonal.fullName}
+                        onChange={e =>
+                          setFormPersonal({ ...formPersonal, fullName: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Date of Birth *</label>
+                      <input
+                        type="date"
+                        value={formPersonal.dob}
+                        onChange={e => setFormPersonal({ ...formPersonal, dob: e.target.value })}
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Ghana Card Number *</label>
+                      <input
+                        type="text"
+                        placeholder="GHA-XXXXXXXXX-X"
+                        value={formPersonal.ghanaCard}
+                        onChange={e =>
+                          setFormPersonal({ ...formPersonal, ghanaCard: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Primary Phone *</label>
+                      <input
+                        type="tel"
+                        placeholder="024XXXXXXX"
+                        value={formPersonal.phone}
+                        onChange={e => setFormPersonal({ ...formPersonal, phone: e.target.value })}
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">WhatsApp Number</label>
+                      <input
+                        type="tel"
+                        value={formPersonal.whatsapp}
+                        onChange={e =>
+                          setFormPersonal({ ...formPersonal, whatsapp: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Email Address *</label>
+                      <input
+                        type="email"
+                        value={formPersonal.email}
+                        onChange={e => setFormPersonal({ ...formPersonal, email: e.target.value })}
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Region *</label>
+                      <select
+                        value={formPersonal.region}
+                        onChange={e => setFormPersonal({ ...formPersonal, region: e.target.value })}
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      >
+                        {GHANA_REGIONS.map(r => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">City / Town *</label>
+                      <input
+                        type="text"
+                        value={formPersonal.town}
+                        onChange={e => setFormPersonal({ ...formPersonal, town: e.target.value })}
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-zinc-400 mb-1">Residential Address *</label>
+                      <input
+                        type="text"
+                        value={formPersonal.address}
+                        onChange={e =>
+                          setFormPersonal({ ...formPersonal, address: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {wizardStep === 2 && (
+                  <div className="grid sm:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Employment Status</label>
+                      <select
+                        value={formEmployment.status}
+                        onChange={e =>
+                          setFormEmployment({ ...formEmployment, status: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      >
+                        <option value="Salaried Employee">Salaried Employee</option>
+                        <option value="Business owner">Business owner</option>
+                        <option value="Self-Employed / Trader">Self-Employed / Trader</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Employer / Business Name *</label>
+                      <input
+                        type="text"
+                        value={formEmployment.employerName}
+                        onChange={e =>
+                          setFormEmployment({ ...formEmployment, employerName: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Occupation / Role *</label>
+                      <input
+                        type="text"
+                        value={formEmployment.occupation}
+                        onChange={e =>
+                          setFormEmployment({ ...formEmployment, occupation: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Net Monthly Income (GHS) *</label>
+                      <input
+                        type="number"
+                        value={formEmployment.monthlyIncome}
+                        onChange={e =>
+                          setFormEmployment({ ...formEmployment, monthlyIncome: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Monthly Expenses (GHS)</label>
+                      <input
+                        type="number"
+                        value={formEmployment.monthlyExpenses}
+                        onChange={e =>
+                          setFormEmployment({ ...formEmployment, monthlyExpenses: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Years in Role / Business</label>
+                      <input
+                        type="text"
+                        value={formEmployment.yearsInRole}
+                        onChange={e =>
+                          setFormEmployment({ ...formEmployment, yearsInRole: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {wizardStep === 3 && (
+                  <div className="grid sm:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block text-zinc-400 mb-1">Loan Product</label>
                       <select
                         value={formLoan.productId}
                         onChange={e => {
-                          const prod = products.find(p => p.id === e.target.value) || products[0];
+                          const nextProd =
+                            products.find(p => p.id === e.target.value) || products[0];
                           setFormLoan({
                             ...formLoan,
-                            productId: prod.id,
-                            amount: String(prod.minAmount),
-                            repaymentPeriod: String(prod.minMonths || 3)
+                            productId: nextProd.id,
+                            amount: nextProd.minAmount
                           });
                         }}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
                       >
                         {products.map(p => (
                           <option key={p.id} value={p.id}>
-                            {p.name} (GHS {p.minAmount.toLocaleString()} – GHS {p.maxAmount.toLocaleString()})
+                            {p.name} ({formatGHS(p.minAmount)} – {formatGHS(p.maxAmount)})
                           </option>
                         ))}
                       </select>
                     </div>
-
                     <div>
-                      <label className="block text-xs text-zinc-400 mb-1">Requested Amount (GHS) *</label>
+                      <label className="block text-zinc-400 mb-1">Requested Amount (GHS) *</label>
                       <input
                         type="number"
                         value={formLoan.amount}
                         onChange={e => setFormLoan({ ...formLoan, amount: e.target.value })}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
                       />
-                      {wizardErrors.amount && <p className="text-xs text-red-400 mt-1">{wizardErrors.amount}</p>}
                     </div>
-
                     <div>
-                      <label className="block text-xs text-zinc-400 mb-1">Loan Purpose</label>
+                      <label className="block text-zinc-400 mb-1">Loan Purpose</label>
                       <input
                         type="text"
                         value={formLoan.purpose}
                         onChange={e => setFormLoan({ ...formLoan, purpose: e.target.value })}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
                       />
                     </div>
-
                     <div>
-                      <label className="block text-xs text-zinc-400 mb-1">Disbursement Method</label>
+                      <label className="block text-zinc-400 mb-1">Disbursement Method</label>
                       <select
                         value={formDisbursement.method}
-                        onChange={e => setFormDisbursement({ ...formDisbursement, method: e.target.value })}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
+                        onChange={e =>
+                          setFormDisbursement({ ...formDisbursement, method: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
                       >
                         <option value="Mobile Money">Mobile Money</option>
                         <option value="Bank Account">Bank Account</option>
                       </select>
                     </div>
-                  </div>
 
-                  {formDisbursement.method === 'Mobile Money' ? (
-                    <div className="grid sm:grid-cols-2 gap-4 pt-2">
+                    {formDisbursement.method === 'Mobile Money' ? (
+                      <>
+                        <div>
+                          <label className="block text-zinc-400 mb-1">MoMo Network</label>
+                          <select
+                            value={formDisbursement.momoNetwork}
+                            onChange={e =>
+                              setFormDisbursement({
+                                ...formDisbursement,
+                                momoNetwork: e.target.value
+                              })
+                            }
+                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          >
+                            <option value="MTN Mobile Money">MTN Mobile Money</option>
+                            <option value="Telecel Cash">Telecel Cash</option>
+                            <option value="AT Money">AT Money</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-zinc-400 mb-1">MoMo Number *</label>
+                          <input
+                            type="tel"
+                            value={formDisbursement.momoNumber}
+                            onChange={e =>
+                              setFormDisbursement({
+                                ...formDisbursement,
+                                momoNumber: e.target.value
+                              })
+                            }
+                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          <label className="block text-zinc-400 mb-1">Bank Name *</label>
+                          <input
+                            type="text"
+                            value={formDisbursement.bankName}
+                            onChange={e =>
+                              setFormDisbursement({ ...formDisbursement, bankName: e.target.value })
+                            }
+                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-zinc-400 mb-1">Account Number *</label>
+                          <input
+                            type="text"
+                            value={formDisbursement.bankAccountNumber}
+                            onChange={e =>
+                              setFormDisbursement({
+                                ...formDisbursement,
+                                bankAccountNumber: e.target.value
+                              })
+                            }
+                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {wizardStep === 4 && (
+                  <div className="space-y-4 text-xs">
+                    <div className="text-sm font-extrabold text-white">Guarantor Details</div>
+                    <div className="grid sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs text-zinc-400 mb-1">Mobile Money Network</label>
-                        <select
-                          value={formDisbursement.momoNetwork}
+                        <label className="block text-zinc-400 mb-1">Guarantor Full Name *</label>
+                        <input
+                          type="text"
+                          value={formGuarantor.fullName}
                           onChange={e =>
-                            setFormDisbursement({ ...formDisbursement, momoNetwork: e.target.value })
+                            setFormGuarantor({ ...formGuarantor, fullName: e.target.value })
                           }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                        >
-                          <option value="MTN Mobile Money">MTN Mobile Money</option>
-                          <option value="Telecel Cash">Telecel Cash</option>
-                          <option value="AT Money">AT Money</option>
-                        </select>
+                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        />
                       </div>
                       <div>
-                        <label className="block text-xs text-zinc-400 mb-1">Registered MoMo Number *</label>
+                        <label className="block text-zinc-400 mb-1">Relationship *</label>
+                        <input
+                          type="text"
+                          value={formGuarantor.relationship}
+                          onChange={e =>
+                            setFormGuarantor({ ...formGuarantor, relationship: e.target.value })
+                          }
+                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-zinc-400 mb-1">Guarantor Phone *</label>
                         <input
                           type="tel"
-                          value={formDisbursement.momoNumber}
+                          value={formGuarantor.phone}
                           onChange={e =>
-                            setFormDisbursement({ ...formDisbursement, momoNumber: e.target.value })
+                            setFormGuarantor({ ...formGuarantor, phone: e.target.value })
                           }
-                          placeholder="024XXXXXXX"
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
+                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
                         />
-                        {wizardErrors.momoNumber && (
-                          <p className="text-xs text-red-400 mt-1">{wizardErrors.momoNumber}</p>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="grid sm:grid-cols-3 gap-4 pt-2">
-                      <div>
-                        <label className="block text-xs text-zinc-400 mb-1">Bank Name *</label>
-                        <input
-                          type="text"
-                          value={formDisbursement.bankName}
-                          onChange={e => setFormDisbursement({ ...formDisbursement, bankName: e.target.value })}
-                          placeholder="e.g., GCB Bank"
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                        />
-                        {wizardErrors.bankName && (
-                          <p className="text-xs text-red-400 mt-1">{wizardErrors.bankName}</p>
-                        )}
                       </div>
                       <div>
-                        <label className="block text-xs text-zinc-400 mb-1">Account Name *</label>
+                        <label className="block text-zinc-400 mb-1">Guarantor Ghana Card *</label>
                         <input
                           type="text"
-                          value={formDisbursement.bankAccountName}
+                          value={formGuarantor.ghanaCard}
                           onChange={e =>
-                            setFormDisbursement({ ...formDisbursement, bankAccountName: e.target.value })
+                            setFormGuarantor({ ...formGuarantor, ghanaCard: e.target.value })
                           }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
+                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
                         />
-                        {wizardErrors.bankAccountName && (
-                          <p className="text-xs text-red-400 mt-1">{wizardErrors.bankAccountName}</p>
-                        )}
                       </div>
                       <div>
-                        <label className="block text-xs text-zinc-400 mb-1">Account Number *</label>
+                        <label className="block text-zinc-400 mb-1">Occupation</label>
                         <input
                           type="text"
-                          value={formDisbursement.bankAccountNumber}
+                          value={formGuarantor.occupation}
                           onChange={e =>
-                            setFormDisbursement({ ...formDisbursement, bankAccountNumber: e.target.value })
+                            setFormGuarantor({ ...formGuarantor, occupation: e.target.value })
                           }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
+                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
                         />
-                        {wizardErrors.bankAccountNumber && (
-                          <p className="text-xs text-red-400 mt-1">{wizardErrors.bankAccountNumber}</p>
-                        )}
+                      </div>
+                      <div>
+                        <label className="block text-zinc-400 mb-1">Address</label>
+                        <input
+                          type="text"
+                          value={formGuarantor.address}
+                          onChange={e =>
+                            setFormGuarantor({ ...formGuarantor, address: e.target.value })
+                          }
+                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        />
                       </div>
                     </div>
-                  )}
-                </div>
-              )}
-
-              {/* STEP 4: GUARANTOR DETAILS */}
-              {wizardStep === 4 && (
-                <div className="space-y-4">
-                  <div className="p-3.5 rounded-xl bg-[#D4AF37]/10 border border-[#D4AF37]/35 text-xs text-[#F5D77F]">
-                    Every Power Capital loan requires a verifiable guarantor with a valid Ghana Card and active
-                    phone number.
                   </div>
-                  <div className="grid sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1">Guarantor Full Name *</label>
-                      <input
-                        type="text"
-                        value={formGuarantor.fullName}
-                        onChange={e => setFormGuarantor({ ...formGuarantor, fullName: e.target.value })}
-                        placeholder="Full legal name of guarantor"
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                      />
-                      {wizardErrors.guarantorFullName && (
-                        <p className="text-xs text-red-400 mt-1">{wizardErrors.guarantorFullName}</p>
-                      )}
-                    </div>
+                )}
 
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1">Relationship to Applicant</label>
-                      <select
-                        value={formGuarantor.relationship}
-                        onChange={e => setFormGuarantor({ ...formGuarantor, relationship: e.target.value })}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                      >
-                        <option value="Spouse / Family Member">Spouse / Family Member</option>
-                        <option value="Colleague / Employer">Colleague / Employer</option>
-                        <option value="Business Partner">Business Partner</option>
-                        <option value="Community / Religious Leader">Community / Religious Leader</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1">Guarantor Phone Number *</label>
-                      <input
-                        type="tel"
-                        value={formGuarantor.phone}
-                        onChange={e => setFormGuarantor({ ...formGuarantor, phone: e.target.value })}
-                        placeholder="024XXXXXXX"
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                      />
-                      {wizardErrors.guarantorPhone && (
-                        <p className="text-xs text-red-400 mt-1">{wizardErrors.guarantorPhone}</p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1">Guarantor Ghana Card No. *</label>
-                      <input
-                        type="text"
-                        value={formGuarantor.ghanaCard}
-                        onChange={e => setFormGuarantor({ ...formGuarantor, ghanaCard: e.target.value })}
-                        placeholder="GHA-XXXXXXXXX-X"
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                      />
-                      {wizardErrors.guarantorGhanaCard && (
-                        <p className="text-xs text-red-400 mt-1">{wizardErrors.guarantorGhanaCard}</p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1">Guarantor Occupation</label>
-                      <input
-                        type="text"
-                        value={formGuarantor.occupation}
-                        onChange={e => setFormGuarantor({ ...formGuarantor, occupation: e.target.value })}
-                        placeholder="Occupation or employer"
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1">Guarantor Address *</label>
-                      <input
-                        type="text"
-                        value={formGuarantor.address}
-                        onChange={e => setFormGuarantor({ ...formGuarantor, address: e.target.value })}
-                        placeholder="Residential or workplace address"
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                      />
-                      {wizardErrors.guarantorAddress && (
-                        <p className="text-xs text-red-400 mt-1">{wizardErrors.guarantorAddress}</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 5: REVIEW & DECLARATIONS */}
-              {wizardStep === 5 && (
-                <div className="space-y-5">
-                  <div className="grid sm:grid-cols-2 gap-4 bg-zinc-950 border border-zinc-800 rounded-xl p-4 text-xs">
-                    <div>
-                      <span className="text-zinc-400 block">Applicant</span>
-                      <span className="font-bold text-white">
-                        {formPersonal.fullName} ({formPersonal.phone})
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-400 block">Requested Loan</span>
-                      <span className="font-bold text-[#D4AF37]">
-                        {(products.find(p => p.id === formLoan.productId) || products[0]).name} —{' '}
-                        {formatGHS(formLoan.amount)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-400 block">Disbursement</span>
-                      <span className="font-bold text-white">
-                        {formDisbursement.method === 'Mobile Money'
-                          ? `${formDisbursement.momoNetwork} (${formDisbursement.momoNumber})`
-                          : `${formDisbursement.bankName} — ${formDisbursement.bankAccountNumber}`}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-zinc-400 block">Guarantor</span>
-                      <span className="font-bold text-white">
-                        {formGuarantor.fullName} ({formGuarantor.phone})
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3 text-xs">
+                {wizardStep === 5 && (
+                  <div className="space-y-4 text-xs text-zinc-300">
                     <label className="flex items-start gap-2.5 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={formDeclarations.accurateInfo}
                         onChange={e =>
-                          setFormDeclarations({ ...formDeclarations, accurateInfo: e.target.checked })
+                          setFormDeclarations({
+                            ...formDeclarations,
+                            accurateInfo: e.target.checked
+                          })
                         }
                         className="mt-0.5 accent-[#D4AF37]"
                       />
-                      <span className="text-zinc-300">
-                        I confirm that all personal, employment, and guarantor information provided is true and
-                        accurate.
-                      </span>
+                      <span>I confirm that all information provided is accurate and complete.</span>
                     </label>
-                    {wizardErrors.accurateInfo && (
-                      <p className="text-red-400">{wizardErrors.accurateInfo}</p>
-                    )}
-
                     <label className="flex items-start gap-2.5 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={formDeclarations.termsAccepted}
                         onChange={e =>
-                          setFormDeclarations({ ...formDeclarations, termsAccepted: e.target.checked })
+                          setFormDeclarations({
+                            ...formDeclarations,
+                            termsAccepted: e.target.checked
+                          })
                         }
                         className="mt-0.5 accent-[#D4AF37]"
                       />
-                      <span className="text-zinc-300">
-                        I accept Power Capital’s 3-month repayment terms, 5% monthly interest rate, and 1%
-                        processing fee.
-                      </span>
+                      <span>I accept the Power Capital loan terms and verification process.</span>
                     </label>
-                    {wizardErrors.termsAccepted && (
-                      <p className="text-red-400">{wizardErrors.termsAccepted}</p>
-                    )}
-
                     <label className="flex items-start gap-2.5 cursor-pointer">
                       <input
                         type="checkbox"
@@ -2984,504 +3048,415 @@ export default function App() {
                         }
                         className="mt-0.5 accent-[#D4AF37]"
                       />
-                      <span className="text-zinc-300">
-                        I understand that submitting this application initiates a credit review and does not
-                        automatically guarantee loan approval.
+                      <span>
+                        I understand that submitting an application does not guarantee approval.
                       </span>
                     </label>
-                    {wizardErrors.noGuaranteeUnderstood && (
-                      <p className="text-red-400">{wizardErrors.noGuaranteeUnderstood}</p>
-                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-4 border-t border-zinc-800">
+                  {wizardStep > 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormErrors([]);
+                        setWizardStep(s => s - 1);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                      Back
+                    </button>
+                  ) : (
+                    <div />
+                  )}
+
+                  {wizardStep < 5 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (validateWizardStep(wizardStep)) {
+                          setWizardStep(s => s + 1);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#D4AF37] text-black text-xs font-extrabold"
+                    >
+                      Continue
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={isSubmittingApp}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D4AF37] text-black text-xs font-extrabold disabled:opacity-50"
+                    >
+                      {isSubmittingApp ? 'Submitting...' : 'Submit Application'}
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
+        {/* TRACK LOAN PAGE */}
+        {activePage === 'track' && (
+          <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+            <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
+              <h1 className="text-2xl font-black text-white">Track Your Loan Application</h1>
+              <p className="text-xs text-zinc-400">
+                Enter your reference number (e.g. PC-GH-2026-104905), Ghana Card, or phone number.
+              </p>
+              <form onSubmit={handleTrackSearch} className="flex gap-2">
+                <input
+                  type="text"
+                  value={trackQuery}
+                  onChange={e => setTrackQuery(e.target.value)}
+                  placeholder="PC-GH-2026-XXXXXX or GHA-..."
+                  className="flex-1 rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#D4AF37] text-black text-xs font-extrabold"
+                >
+                  <Search className="w-4 h-4" />
+                  Track
+                </button>
+              </form>
+            </div>
+
+            {trackSearched && !trackResult && (
+              <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 text-xs text-zinc-400">
+                No matching application found for "{trackQuery}".
+              </div>
+            )}
+
+            {trackResult && (
+              <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs text-zinc-400">Reference Number</div>
+                    <div className="text-lg font-black text-[#D4AF37]">
+                      {trackResult.referenceNumber}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-extrabold ${getStatusBadgeClass(
+                      trackResult.status
+                    )}`}
+                  >
+                    {trackResult.status}
+                  </span>
+                </div>
+                <div className="grid sm:grid-cols-3 gap-3 text-xs bg-zinc-950 border border-zinc-800 rounded-xl p-4">
+                  <div>
+                    <div className="text-zinc-400">Applicant</div>
+                    <div className="font-bold text-white mt-0.5">
+                      {trackResult.personal?.fullName}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-zinc-400">Loan Facility</div>
+                    <div className="font-bold text-white mt-0.5">
+                      {trackResult.loan?.productName}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-zinc-400">Requested Amount</div>
+                    <div className="font-bold text-white mt-0.5">
+                      {formatGHS(trackResult.loan?.amount)}
+                    </div>
                   </div>
                 </div>
-              )}
-
-              {/* Wizard Footer Buttons */}
-              <div className="flex items-center justify-between pt-4 border-t border-zinc-800">
-                <button
-                  onClick={() => setWizardStep(prev => Math.max(1, prev - 1))}
-                  disabled={wizardStep === 1}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-200 disabled:opacity-40"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  Previous
-                </button>
-
-                {wizardStep < 5 ? (
-                  <button
-                    onClick={handleNextWizardStep}
-                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#D4AF37] text-black font-extrabold text-sm"
-                  >
-                    Continue
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                ) : (
-                  <button
-                    onClick={handleSubmitLoanApplication}
-                    disabled={isSubmittingApp}
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-sm disabled:opacity-60"
-                  >
-                    {isSubmittingApp ? 'Submitting Application...' : 'Submit Loan Application'}
-                    <Check className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </main>
-      )}
-
-      {/* ==================================================================== */}
-      {/* VIEW 3: TRACK APPLICATION STATUS                                     */}
-      {/* ==================================================================== */}
-      {activeView === 'track' && (
-        <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12 space-y-6">
-          <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 sm:p-8 space-y-5">
-            <div>
-              <div className="text-xs font-extrabold uppercase tracking-wider text-[#D4AF37]">
-                Applicant Status Portal
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-black text-white mt-1">
-                Track Your Loan Application
-              </h1>
-              <p className="text-sm text-zinc-400 mt-1">
-                Enter your official Power Capital reference number (e.g., <strong>PC-GH-2026-104905</strong>)
-                to view real-time progress.
-              </p>
-            </div>
-
-            <form onSubmit={handleTrackSearch} className="flex flex-col sm:flex-row gap-3">
-              <input
-                type="text"
-                value={trackRefInput}
-                onChange={e => setTrackRefInput(e.target.value)}
-                placeholder="PC-GH-2026-XXXXXX"
-                className="flex-1 rounded-xl bg-zinc-950 border border-zinc-800 px-4 py-3 text-sm text-white uppercase tracking-wider focus:border-[#D4AF37] outline-none"
-              />
-              <button
-                type="submit"
-                className="px-6 py-3 rounded-xl bg-[#D4AF37] text-black font-extrabold text-sm inline-flex items-center justify-center gap-2"
-              >
-                <Search className="w-4 h-4" />
-                Check Status
-              </button>
-            </form>
-
-            {trackError && (
-              <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300">
-                {trackError}
+                <div className="text-xs text-zinc-300 bg-zinc-950 border border-zinc-800/80 rounded-xl p-4">
+                  <strong className="text-[#D4AF37]">Update Note:</strong> {trackResult.publicNote}
+                </div>
               </div>
             )}
           </div>
+        )}
 
-          {trackedApplication && (
-            <div className="rounded-2xl bg-[#101010] border border-[#D4AF37]/40 p-6 sm:p-8 space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
-                <div>
-                  <div className="text-xs text-zinc-400">Reference Number</div>
-                  <div className="text-xl font-black text-[#D4AF37]">
-                    {trackedApplication.referenceNumber}
-                  </div>
-                </div>
-                <span
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold ${getStatusBadgeClass(
-                    trackedApplication.status
-                  )}`}
-                >
-                  {trackedApplication.status}
-                </span>
-              </div>
-
-              <div className="grid sm:grid-cols-3 gap-4 text-xs">
-                <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800">
-                  <span className="text-zinc-400 block">Applicant</span>
-                  <span className="font-bold text-white text-sm mt-0.5 block">
-                    {trackedApplication.personal.fullName}
-                  </span>
-                </div>
-                <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800">
-                  <span className="text-zinc-400 block">Facility &amp; Amount</span>
-                  <span className="font-bold text-white text-sm mt-0.5 block">
-                    {trackedApplication.loan.productName} ({formatGHS(trackedApplication.loan.amount)})
-                  </span>
-                </div>
-                <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800">
-                  <span className="text-zinc-400 block">Submitted Date</span>
-                  <span className="font-bold text-white text-sm mt-0.5 block">
-                    {formatSubmissionDate(trackedApplication.submittedAt)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl bg-[#FFFDF5]/5 border border-[#D4AF37]/30 space-y-1.5">
-                <div className="text-xs font-extrabold uppercase tracking-wider text-[#D4AF37]">
-                  Current Guidance &amp; Next Steps
-                </div>
-                <p className="text-sm text-zinc-200 leading-relaxed">
-                  {getStatusNextSteps(trackedApplication.status, trackedApplication.publicNote)}
-                </p>
-              </div>
-            </div>
-          )}
-        </main>
-      )}
-
-      {/* ==================================================================== */}
-      {/* VIEW 4: STAFF PORTAL                                                 */}
-      {/* ==================================================================== */}
-      {activeView === 'staff' && (
-        <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-          {!loggedInStaff ? (
-            <div className="max-w-md mx-auto my-8 rounded-2xl bg-[#101010] border border-zinc-800 p-7 space-y-6 shadow-2xl">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center">
+        {/* STAFF PORTAL */}
+        {activePage === 'staff' && (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+            {!loggedInStaff ? (
+              <div className="max-w-md mx-auto rounded-2xl bg-[#101010] border border-zinc-800 p-6 sm:p-8 space-y-5">
+                <div className="flex items-center gap-2.5">
                   <Lock className="w-5 h-5 text-[#D4AF37]" />
-                </div>
-                <div>
-                  <h1 className="text-xl font-black text-white">Staff &amp; Credit Portal</h1>
-                  <p className="text-xs text-zinc-400">Authorized Power Capital Personnel Only</p>
-                </div>
-              </div>
-
-              <form onSubmit={handleStaffLogin} className="space-y-4">
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Staff Email Address</label>
-                  <input
-                    type="email"
-                    required
-                    value={loginEmail}
-                    onChange={e => setLoginEmail(e.target.value)}
-                    placeholder="name@powercapital.com.gh"
-                    className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white focus:border-[#D4AF37] outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Password</label>
-                  <div className="relative">
-                    <input
-                      type={showLoginPassword ? 'text' : 'password'}
-                      required
-                      value={loginPassword}
-                      onChange={e => setLoginPassword(e.target.value)}
-                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 pr-10 text-sm text-white focus:border-[#D4AF37] outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowLoginPassword(prev => !prev)}
-                      className="absolute right-3 top-2.5 text-zinc-400 hover:text-white"
-                    >
-                      {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
+                  <h1 className="text-xl font-black text-white">Staff Portal Sign In</h1>
                 </div>
 
                 {loginError && (
-                  <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+                  <div className="rounded-xl bg-red-500/15 border border-red-500/40 p-3 text-xs text-red-200">
                     {loginError}
                   </div>
                 )}
 
-                <button
-                  type="submit"
-                  className="w-full py-3 rounded-xl bg-[#D4AF37] hover:bg-[#e5c14b] text-black font-extrabold text-sm transition-all"
-                >
-                  Sign In to Staff Portal
-                </button>
-              </form>
-            </div>
-          ) : (
-            <div className="space-y-6">
-              {/* Staff Top Bar */}
-              <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs text-[#D4AF37] font-bold">
-                    {loggedInStaff.role} &bull; {loggedInStaff.email}
+                <form onSubmit={handleStaffLogin} className="space-y-4 text-xs">
+                  <div>
+                    <label className="block text-zinc-400 mb-1">Staff Email</label>
+                    <input
+                      type="email"
+                      value={loginEmail}
+                      onChange={e => setLoginEmail(e.target.value)}
+                      className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                    />
                   </div>
-                  <h1 className="text-xl font-black text-white">Welcome, {loggedInStaff.name}</h1>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5">
+                  <div>
+                    <label className="block text-zinc-400 mb-1">Password</label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        value={loginPassword}
+                        onChange={e => setLoginPassword(e.target.value)}
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 pr-10 text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(p => !p)}
+                        className="absolute right-3 top-2.5 text-zinc-400 hover:text-white"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
                   <button
-                    onClick={syncApplicationsFromCloud}
-                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border ${
-                      cloudSyncState.status === 'synced'
-                        ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300'
-                        : cloudSyncState.status === 'error'
-                        ? 'bg-red-500/10 border-red-500/40 text-red-300'
-                        : 'bg-amber-500/10 border-amber-500/40 text-amber-300'
-                    }`}
+                    type="submit"
+                    className="w-full py-2.5 rounded-xl bg-[#D4AF37] text-black font-extrabold text-xs"
                   >
-                    {cloudSyncState.status === 'synced' ? (
-                      <Cloud className="w-4 h-4" />
-                    ) : (
-                      <CloudOff className="w-4 h-4" />
-                    )}
-                    {cloudSyncState.status === 'synced'
-                      ? `Cloud Synced (${cloudSyncState.lastSyncedAt || 'Live'})`
-                      : cloudSyncState.status === 'syncing'
-                      ? 'Syncing Cloud...'
-                      : 'Retry Cloud Sync'}
+                    Sign In to Portal
                   </button>
-
-                  <button
-                    onClick={() => setLoggedInStaff(null)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    Sign Out
-                  </button>
-                </div>
+                </form>
               </div>
+            ) : (
+              <div className="space-y-6">
+                {/* Staff Top Header */}
+                <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <div className="text-base font-black text-white">
+                      {loggedInStaff.name}{' '}
+                      <span className="text-xs font-semibold text-[#D4AF37]">
+                        ({loggedInStaff.role})
+                      </span>
+                    </div>
+                    <div className="text-xs text-zinc-400">{loggedInStaff.email}</div>
+                  </div>
 
-              {cloudSyncState.status === 'error' && cloudSyncState.error && (
-                <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>Cloud Sync Notice: {cloudSyncState.error}</span>
-                </div>
-              )}
-
-              {appActionBanner && (
-                <div className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs font-bold text-emerald-200">
-                  {appActionBanner}
-                </div>
-              )}
-
-              {/* Staff Navigation Tabs */}
-              <div className="flex flex-wrap gap-2">
-                {[
-                  { id: 'applications', label: 'Loan Applications', icon: LayoutDashboard },
-                  { id: 'staff-roles', label: 'Staff & Roles', icon: Users },
-                  { id: 'settings', label: 'System & Email Config', icon: Settings },
-                  { id: 'audit', label: 'Audit Logs', icon: History }
-                ].map(tab => {
-                  const Icon = tab.icon;
-                  return (
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
-                      key={tab.id}
-                      onClick={() => setStaffTab(tab.id)}
-                      className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold transition-all ${
-                        staffTab === tab.id
-                          ? 'bg-[#D4AF37] text-black'
-                          : 'bg-[#101010] border border-zinc-800 text-zinc-300 hover:text-white'
+                      onClick={syncWithCloud}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                        cloudSyncStatus === 'synced'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : cloudSyncStatus === 'error'
+                          ? 'bg-red-500/15 text-red-300 border-red-500/30'
+                          : 'bg-zinc-900 text-zinc-200 border-zinc-700'
                       }`}
                     >
-                      <Icon className="w-4 h-4" />
-                      {tab.label}
+                      {cloudSyncStatus === 'synced' ? (
+                        <Cloud className="w-3.5 h-3.5" />
+                      ) : (
+                        <CloudOff className="w-3.5 h-3.5" />
+                      )}
+                      {cloudSyncStatus === 'syncing'
+                        ? 'Syncing...'
+                        : cloudSyncStatus === 'synced'
+                        ? `Cloud Synced${lastSyncedAt ? ` · ${lastSyncedAt}` : ''}`
+                        : 'Retry Cloud Sync'}
                     </button>
-                  );
-                })}
-              </div>
 
-              {/* TAB 1: LOAN APPLICATIONS */}
-              {staffTab === 'applications' && (
-                <div className="grid lg:grid-cols-12 gap-6">
-                  {/* Left Queue */}
-                  <div className="lg:col-span-4 space-y-4">
-                    <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-4 space-y-3">
-                      <input
-                        type="text"
-                        value={appSearchQuery}
-                        onChange={e => setAppSearchQuery(e.target.value)}
-                        placeholder="Search name, phone, ref..."
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2 text-xs text-white focus:border-[#D4AF37] outline-none"
-                      />
-                      <select
-                        value={appStatusFilter}
-                        onChange={e => setAppStatusFilter(e.target.value)}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2 text-xs text-white focus:border-[#D4AF37] outline-none"
-                      >
-                        <option value="ALL">All Statuses ({applications.length})</option>
-                        {REQUIRED_APPLICATION_STATUSES.map(st => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
-                      {filteredApplications.map(app => (
-                        <button
-                          key={app.id}
-                          onClick={() => setSelectedAppId(app.id)}
-                          className={`w-full text-left rounded-2xl p-4 border transition-all ${
-                            selectedApplication?.id === app.id
-                              ? 'bg-[#17150D] border-[#D4AF37]'
-                              : 'bg-[#101010] border-zinc-800 hover:border-zinc-700'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-extrabold text-[#D4AF37]">
-                              {app.referenceNumber}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${getStatusBadgeClass(
-                                app.status
-                              )}`}
-                            >
-                              {app.status}
-                            </span>
-                          </div>
-                          <div className="font-bold text-sm text-white mt-1.5">{app.personal.fullName}</div>
-                          <div className="text-xs text-zinc-400 mt-0.5">
-                            {app.loan.productName} &bull; {formatGHS(app.loan.amount)}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
+                    <button
+                      onClick={() => {
+                        setLoggedInStaff(null);
+                        setLoginEmail('');
+                        setLoginPassword('');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Sign Out
+                    </button>
                   </div>
+                </div>
 
-                  {/* Right Detail Inspector */}
-                  <div className="lg:col-span-8">
-                    {selectedApplication ? (
-                      <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-6">
-                        {/* Header & One-Click WhatsApp / SMS / Hardcopy Actions */}
-                        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-800 pb-5">
-                          <div>
-                            <div className="text-xs font-extrabold text-[#D4AF37]">
-                              {selectedApplication.referenceNumber} &bull; Submitted{' '}
-                              {formatSubmissionDate(selectedApplication.submittedAt)}
-                            </div>
-                            <h2 className="text-2xl font-black text-white mt-1">
-                              {selectedApplication.personal.fullName}
-                            </h2>
-                            <div className="text-xs text-zinc-400 mt-1">
-                              Phone: {selectedApplication.personal.phone} &bull; Email:{' '}
-                              {selectedApplication.personal.email}
-                            </div>
-                          </div>
+                {cloudSyncStatus === 'error' && cloudSyncError && (
+                  <div className="rounded-xl bg-red-500/10 border border-red-500/40 p-3.5 text-xs text-red-200">
+                    <strong>Cloud Sync Notice:</strong> {cloudSyncError}
+                  </div>
+                )}
 
-                          <div className="flex flex-wrap items-center gap-2">
-                            <a
-                              href={`https://wa.me/${formatGhanaPhoneForMessaging(
-                                selectedApplication.personal.whatsapp || selectedApplication.personal.phone
-                              )}?text=${encodeURIComponent(
-                                buildApplicantDirectMessage(selectedApplication)
-                              )}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5" />
-                              WhatsApp
-                            </a>
+                {/* Staff Tabs */}
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { id: 'applications', label: 'Applications', icon: FileText },
+                    { id: 'staff-roles', label: 'Staff & Roles', icon: Users },
+                    { id: 'settings', label: 'System & Gateway Config', icon: Settings },
+                    { id: 'audit', label: 'Audit Logs', icon: History }
+                  ].map(t => {
+                    const Icon = t.icon;
+                    return (
+                      <button
+                        key={t.id}
+                        onClick={() => setStaffTab(t.id)}
+                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold transition ${
+                          staffTab === t.id
+                            ? 'bg-[#D4AF37] text-black'
+                            : 'bg-[#101010] text-zinc-300 border border-zinc-800 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        {t.label}
+                      </button>
+                    );
+                  })}
+                </div>
 
-                            <button
-                              onClick={handleSendAutomaticSmsToApplicant}
-                              disabled={isSendingSms}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold disabled:opacity-50"
-                            >
-                              <Send className="w-3.5 h-3.5" />
-                              {isSendingSms ? 'Sending SMS...' : 'Send Auto SMS'}
-                            </button>
+                {/* TAB 1: APPLICATIONS */}
+                {staffTab === 'applications' && (
+                  <div className="grid lg:grid-cols-12 gap-6">
+                    <div className="lg:col-span-5 rounded-2xl bg-[#101010] border border-zinc-800 p-4 space-y-3">
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={searchFilter}
+                          onChange={e => setSearchFilter(e.target.value)}
+                          placeholder="Search ref, name, phone..."
+                          className="flex-1 rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-xs text-white"
+                        />
+                        <select
+                          value={statusFilter}
+                          onChange={e => setStatusFilter(e.target.value)}
+                          className="rounded-xl bg-zinc-950 border border-zinc-800 px-2.5 py-2 text-xs text-white"
+                        >
+                          <option value="ALL">All Statuses</option>
+                          {REQUIRED_APPLICATION_STATUSES.map(st => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
-                            <button
-                              onClick={() =>
-                                openPrintableHardcopyForm({
-                                  personal: selectedApplication.personal,
-                                  products,
-                                  referenceNumber: selectedApplication.referenceNumber
-                                })
-                              }
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200"
-                            >
-                              <Printer className="w-3.5 h-3.5 text-[#D4AF37]" />
-                              Print Form
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* 5-Section Structured Summary */}
-                        <div className="grid sm:grid-cols-2 gap-4 text-xs">
-                          <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 space-y-1.5">
-                            <div className="font-extrabold text-[#D4AF37] uppercase">
-                              1. Applicant &amp; ID Details
-                            </div>
-                            <div>
-                              <strong>Ghana Card:</strong> {selectedApplication.personal.ghanaCard}
-                            </div>
-                            <div>
-                              <strong>Location:</strong> {selectedApplication.personal.town},{' '}
-                              {selectedApplication.personal.region}
-                            </div>
-                            <div>
-                              <strong>Address:</strong> {selectedApplication.personal.address || 'N/A'}
-                            </div>
-                          </div>
-
-                          <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 space-y-1.5">
-                            <div className="font-extrabold text-[#D4AF37] uppercase">
-                              2. Employment &amp; Income
-                            </div>
-                            <div>
-                              <strong>Status:</strong> {selectedApplication.employment.status}
-                            </div>
-                            <div>
-                              <strong>Employer:</strong> {selectedApplication.employment.employerName}
-                            </div>
-                            <div>
-                              <strong>Monthly Income:</strong>{' '}
-                              {formatGHS(selectedApplication.employment.monthlyIncome)}
-                            </div>
-                          </div>
-
-                          <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 space-y-1.5">
-                            <div className="font-extrabold text-[#D4AF37] uppercase">
-                              3. Facility &amp; Disbursement
-                            </div>
-                            <div>
-                              <strong>Facility:</strong> {selectedApplication.loan.productName} —{' '}
-                              <span className="text-[#D4AF37] font-bold">
-                                {formatGHS(selectedApplication.loan.amount)}
+                      <div className="space-y-2 max-h-[600px] overflow-y-auto">
+                        {filteredApplications.map(app => (
+                          <button
+                            key={app.id}
+                            onClick={() => setSelectedAppId(app.id)}
+                            className={`w-full text-left p-3.5 rounded-xl border transition ${
+                              selectedApplication?.id === app.id
+                                ? 'bg-zinc-900 border-[#D4AF37]'
+                                : 'bg-zinc-950 border-zinc-800/80 hover:border-zinc-700'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-extrabold text-[#D4AF37]">
+                                {app.referenceNumber}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${getStatusBadgeClass(
+                                  app.status
+                                )}`}
+                              >
+                                {app.status}
                               </span>
                             </div>
-                            <div>
-                              <strong>Tenor:</strong> {selectedApplication.loan.repaymentPeriod} Months
+                            <div className="text-sm font-bold text-white mt-1">
+                              {app.personal?.fullName}
                             </div>
+                            <div className="text-xs text-zinc-400 mt-0.5 flex items-center justify-between">
+                              <span>{app.loan?.productName}</span>
+                              <span>{formatGHS(app.loan?.amount)}</span>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-7 rounded-2xl bg-[#101010] border border-zinc-800 p-5 sm:p-6 space-y-5">
+                      {!selectedApplication ? (
+                        <div className="text-xs text-zinc-400">Select an application to inspect.</div>
+                      ) : (
+                        <>
+                          {appActionBanner && (
+                            <div className="rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 p-3 text-xs text-[#F5D77F] font-semibold">
+                              {appActionBanner}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-800 pb-4">
                             <div>
-                              <strong>Payout:</strong>{' '}
-                              {selectedApplication.disbursement.method === 'Mobile Money'
-                                ? `${selectedApplication.disbursement.momoNetwork} (${selectedApplication.disbursement.momoNumber})`
-                                : `${selectedApplication.disbursement.bankName} — ${selectedApplication.disbursement.bankAccountNumber}`}
+                              <div className="text-xs font-extrabold text-[#D4AF37]">
+                                {selectedApplication.referenceNumber}
+                              </div>
+                              <h2 className="text-xl font-black text-white">
+                                {selectedApplication.personal?.fullName}
+                              </h2>
+                              <div className="text-xs text-zinc-400 mt-0.5">
+                                {selectedApplication.personal?.phone} •{' '}
+                                {selectedApplication.personal?.email}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <a
+                                href={`https://wa.me/${formatGhanaPhoneForMessaging(
+                                  selectedApplication.personal?.whatsapp ||
+                                    selectedApplication.personal?.phone
+                                )}?text=${encodeURIComponent(
+                                  buildApplicantDirectMessage(selectedApplication)
+                                )}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold"
+                              >
+                                <MessageSquare className="w-3.5 h-3.5" />
+                                WhatsApp
+                              </a>
+
+                              <button
+                                onClick={handleSendAutomaticWhatsAppToApplicant}
+                                disabled={isSendingWhatsApp}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-extrabold disabled:opacity-50"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                                {isSendingWhatsApp ? 'Sending WA...' : 'Send Auto WhatsApp'}
+                              </button>
+
+                              <button
+                                onClick={handleSendAutomaticSmsToApplicant}
+                                disabled={isSendingSms}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold disabled:opacity-50"
+                              >
+                                <Phone className="w-3.5 h-3.5" />
+                                {isSendingSms ? 'Sending SMS...' : 'Send Auto SMS'}
+                              </button>
+
+                              {loggedInStaff.role === 'Administrator' && (
+                                <button
+                                  onClick={() => handleDeleteApplication(selectedApplication)}
+                                  className="px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-300 text-xs font-bold"
+                                >
+                                  Delete
+                                </button>
+                              )}
                             </div>
                           </div>
 
-                          <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 space-y-1.5">
-                            <div className="font-extrabold text-[#D4AF37] uppercase">
-                              4. Guarantor Details
+                          {/* Status Workflow Update */}
+                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-3 text-xs">
+                            <div className="font-extrabold uppercase text-zinc-300">
+                              Update Workflow Status
                             </div>
-                            <div>
-                              <strong>Name:</strong> {selectedApplication.guarantor?.fullName || 'N/A'} (
-                              {selectedApplication.guarantor?.relationship || 'N/A'})
-                            </div>
-                            <div>
-                              <strong>Phone:</strong> {selectedApplication.guarantor?.phone || 'N/A'}
-                            </div>
-                            <div>
-                              <strong>Ghana Card:</strong> {selectedApplication.guarantor?.ghanaCard || 'N/A'}
-                            </div>
-                            <div>
-                              <strong>Address:</strong> {selectedApplication.guarantor?.address || 'N/A'}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Status Update & Automatic SMS Composer */}
-                        <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 space-y-4">
-                          <div className="text-xs font-extrabold uppercase tracking-wider text-[#D4AF37]">
-                            Workflow Status &amp; Applicant Notification
-                          </div>
-
-                          <div className="grid sm:grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-[11px] text-zinc-400 mb-1">
-                                Application Status
-                              </label>
+                            <div className="grid sm:grid-cols-2 gap-3">
                               <select
-                                value={statusUpdateDraft}
-                                onChange={e => setStatusUpdateDraft(e.target.value)}
-                                className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-xs text-white"
+                                value={nextStatusDraft}
+                                onChange={e => setNextStatusDraft(e.target.value)}
+                                className="rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2.5 text-white"
                               >
                                 {REQUIRED_APPLICATION_STATUSES.map(st => (
                                   <option key={st} value={st}>
@@ -3489,118 +3464,118 @@ export default function App() {
                                   </option>
                                 ))}
                               </select>
-                            </div>
-
-                            <div>
-                              <label className="block text-[11px] text-zinc-400 mb-1">
-                                Public Note / Requested Info
-                              </label>
                               <input
                                 type="text"
-                                value={publicNoteDraft}
-                                onChange={e => setPublicNoteDraft(e.target.value)}
-                                placeholder="Visible to applicant in email & tracker..."
-                                className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-xs text-white"
+                                value={statusNoteDraft}
+                                onChange={e => setStatusNoteDraft(e.target.value)}
+                                placeholder="Optional applicant note or requested info..."
+                                className="rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2.5 text-white"
                               />
                             </div>
+                            <button
+                              onClick={handleUpdateApplicationStatus}
+                              className="px-4 py-2 rounded-xl bg-[#D4AF37] text-black font-extrabold"
+                            >
+                              Save Status Update
+                            </button>
                           </div>
 
-                          <button
-                            onClick={handleUpdateApplicationStatus}
-                            className="px-5 py-2.5 rounded-xl bg-[#D4AF37] text-black font-extrabold text-xs"
-                          >
-                            Save Status &amp; Email Applicant
-                          </button>
-
-                          {/* Direct Automatic SMS Message Box */}
-                          <div className="pt-3 border-t border-zinc-800 space-y-2">
-                            <label className="block text-[11px] text-zinc-400">
-                              Direct SMS Message Text (Sent via Automatic SMS Gateway)
-                            </label>
+                          {/* Custom Direct Message Composer */}
+                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-2.5 text-xs">
+                            <div className="font-extrabold uppercase text-zinc-300">
+                              Custom SMS / WhatsApp Message (Optional)
+                            </div>
                             <textarea
-                              rows={3}
+                              rows={2}
                               value={smsCustomDraft}
                               onChange={e => setSmsCustomDraft(e.target.value)}
-                              className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-xs text-white"
+                              placeholder="Leave blank to send standard status update, or type a custom message..."
+                              className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
                             />
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] text-zinc-500">
-                                Gateway:{' '}
-                                {companySettings.smsGatewayUrl
-                                  ? 'Configured'
-                                  : 'Not set (configure in System & Email Config)'}
+                          </div>
+
+                          {/* Guarantor Details */}
+                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-2 text-xs">
+                            <div className="font-extrabold uppercase text-[#D4AF37]">
+                              Guarantor Details
+                            </div>
+                            <div className="grid sm:grid-cols-2 gap-2 text-zinc-300">
+                              <div>
+                                <span className="text-zinc-500">Name:</span>{' '}
+                                {selectedApplication.guarantor?.fullName || 'N/A'}
+                              </div>
+                              <div>
+                                <span className="text-zinc-500">Relationship:</span>{' '}
+                                {selectedApplication.guarantor?.relationship || 'N/A'}
+                              </div>
+                              <div>
+                                <span className="text-zinc-500">Phone:</span>{' '}
+                                {selectedApplication.guarantor?.phone || 'N/A'}
+                              </div>
+                              <div>
+                                <span className="text-zinc-500">Ghana Card:</span>{' '}
+                                {selectedApplication.guarantor?.ghanaCard || 'N/A'}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Repayment Ledger */}
+                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-3 text-xs">
+                            <div className="font-extrabold uppercase text-zinc-300">
+                              Repayment Ledger
+                            </div>
+                            <div className="grid sm:grid-cols-3 gap-3">
+                              <div>
+                                <label className="block text-zinc-400 mb-1">Amount Paid (GHS)</label>
+                                <input
+                                  type="number"
+                                  value={ledgerAmountPaidDraft}
+                                  onChange={e => setLedgerAmountPaidDraft(e.target.value)}
+                                  className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-zinc-400 mb-1">Deadline Date</label>
+                                <input
+                                  type="date"
+                                  value={ledgerDeadlineDraft}
+                                  onChange={e => setLedgerDeadlineDraft(e.target.value)}
+                                  className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                />
+                              </div>
+                              <div className="flex items-end pb-1">
+                                <label className="flex items-center gap-2 cursor-pointer text-zinc-300">
+                                  <input
+                                    type="checkbox"
+                                    checked={ledgerFullPaymentDone}
+                                    onChange={e => setLedgerFullPaymentDone(e.target.checked)}
+                                    className="accent-[#D4AF37]"
+                                  />
+                                  <span>Full Payment Done</span>
+                                </label>
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-zinc-400">
+                                Remaining Balance:{' '}
+                                <strong className="text-white">
+                                  {formatGHS(
+                                    selectedApplication.repaymentLedger?.remainingBalance ?? 0
+                                  )}
+                                </strong>
                               </span>
                               <button
-                                onClick={handleSendAutomaticSmsToApplicant}
-                                disabled={isSendingSms}
-                                className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs disabled:opacity-50"
-                              >
-                                {isSendingSms ? 'Dispatching...' : 'Send Automatic SMS Now'}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Repayment & Deadline Tracker */}
-                        <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 space-y-3">
-                          <div className="flex items-center justify-between">
-                            <div className="text-xs font-extrabold uppercase tracking-wider text-[#D4AF37]">
-                              Applicant Payment &amp; Deadline Tracker
-                            </div>
-                            <span
-                              className={`text-xs font-bold ${
-                                selectedApplication.repaymentLedger?.fullPaymentDone
-                                  ? 'text-emerald-400'
-                                  : 'text-amber-300'
-                              }`}
-                            >
-                              {selectedApplication.repaymentLedger?.fullPaymentDone
-                                ? 'Full Payment Done'
-                                : `Remaining: ${formatGHS(
-                                    selectedApplication.repaymentLedger?.remainingBalance ??
-                                      selectedApplication.loan.amount
-                                  )}`}
-                            </span>
-                          </div>
-
-                          <div className="grid sm:grid-cols-3 gap-3">
-                            <div>
-                              <label className="block text-[11px] text-zinc-400 mb-1">
-                                Amount Paid (GHS)
-                              </label>
-                              <input
-                                type="number"
-                                value={paidAmountDraft}
-                                onChange={e => setPaidAmountDraft(e.target.value)}
-                                className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-xs text-white"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] text-zinc-400 mb-1">
-                                Repayment Deadline
-                              </label>
-                              <input
-                                type="date"
-                                value={deadlineDateDraft}
-                                onChange={e => setDeadlineDateDraft(e.target.value)}
-                                className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-xs text-white"
-                              />
-                            </div>
-                            <div className="flex items-end">
-                              <button
                                 onClick={handleSaveRepaymentLedger}
-                                className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
+                                className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white font-bold"
                               >
                                 Save Ledger
                               </button>
                             </div>
                           </div>
-                        </div>
 
-                        {/* Internal Officer Notes & Delivery Logs */}
-                        <div className="grid sm:grid-cols-2 gap-4">
-                          <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 space-y-3">
-                            <div className="text-xs font-extrabold uppercase text-zinc-300">
+                          {/* Internal Notes */}
+                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-2.5 text-xs">
+                            <div className="font-extrabold uppercase text-zinc-300">
                               Internal Credit Notes
                             </div>
                             <div className="flex gap-2">
@@ -3608,41 +3583,68 @@ export default function App() {
                                 type="text"
                                 value={internalNoteDraft}
                                 onChange={e => setInternalNoteDraft(e.target.value)}
-                                placeholder="Add private officer note..."
-                                className="flex-1 rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-xs text-white"
+                                placeholder="Add internal note..."
+                                className="flex-1 rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
                               />
                               <button
                                 onClick={handleAddInternalNote}
-                                className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-white"
+                                className="px-3.5 py-2 rounded-xl bg-[#D4AF37] text-black font-extrabold"
                               >
-                                Add
+                                Add Note
                               </button>
                             </div>
-                            <div className="space-y-2 max-h-40 overflow-y-auto">
+                            <div className="space-y-1.5 max-h-36 overflow-y-auto">
                               {(selectedApplication.notes || []).map(n => (
                                 <div
                                   key={n.id}
-                                  className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs"
+                                  className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800"
                                 >
-                                  <div className="text-[10px] text-[#D4AF37] font-bold">{n.author}</div>
+                                  <div className="text-[10px] text-zinc-400">
+                                    {n.author} • {formatSubmissionDate(n.timestamp)}
+                                  </div>
                                   <div className="text-zinc-200 mt-0.5">{n.text}</div>
                                 </div>
                               ))}
                             </div>
                           </div>
 
-                          <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 space-y-3">
+                          {/* Delivery Logs */}
+                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-2">
                             <div className="text-xs font-extrabold uppercase text-zinc-300">
-                              Automatic SMS &amp; Email Delivery Log
+                              Automatic WhatsApp, SMS &amp; Email Log
                             </div>
                             <div className="space-y-2 max-h-48 overflow-y-auto text-[11px]">
+                              {(selectedApplication.whatsappDeliveries || []).map(wa => (
+                                <div
+                                  key={wa.id}
+                                  className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-between gap-2"
+                                >
+                                  <div>
+                                    <span className="font-bold text-emerald-400">
+                                      WhatsApp → {wa.to}
+                                    </span>
+                                    {wa.error && (
+                                      <div className="text-red-400 text-[10px]">{wa.error}</div>
+                                    )}
+                                  </div>
+                                  <span
+                                    className={`font-bold ${
+                                      wa.status === 'Sent' ? 'text-emerald-400' : 'text-red-400'
+                                    }`}
+                                  >
+                                    {wa.status}
+                                  </span>
+                                </div>
+                              ))}
                               {(selectedApplication.smsDeliveries || []).map(sms => (
                                 <div
                                   key={sms.id}
                                   className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-between gap-2"
                                 >
                                   <div>
-                                    <span className="font-bold text-sky-400">SMS → {sms.to}</span>
+                                    <span className="font-bold text-blue-400">
+                                      SMS → {sms.to}
+                                    </span>
                                     {sms.error && (
                                       <div className="text-red-400 text-[10px]">{sms.error}</div>
                                     )}
@@ -3662,9 +3664,10 @@ export default function App() {
                                   className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-between gap-2"
                                 >
                                   <div>
-                                    <span className="font-bold text-amber-300">
-                                      Email ({em.eventType})
+                                    <span className="font-bold text-[#F5D77F]">
+                                      Email → {em.to}
                                     </span>
+                                    <div className="text-zinc-400 text-[10px]">{em.subject}</div>
                                     {em.error && (
                                       <div className="text-red-400 text-[10px]">{em.error}</div>
                                     )}
@@ -3680,320 +3683,401 @@ export default function App() {
                               ))}
                             </div>
                           </div>
-                        </div>
-
-                        {loggedInStaff.role === 'Administrator' && (
-                          <div className="pt-2 flex justify-end">
-                            <button
-                              onClick={() => handleDeleteApplication(selectedApplication)}
-                              className="px-3.5 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-xs font-bold text-red-300"
-                            >
-                              Delete Application Record
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-12 text-center text-sm text-zinc-400">
-                        Select an application on the left to inspect details.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 2: STAFF & ROLES */}
-              {staffTab === 'staff-roles' && (
-                <div className="grid md:grid-cols-2 gap-6">
-                  <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
-                    <h2 className="text-lg font-black text-white">Active Staff Accounts</h2>
-                    <div className="space-y-2.5">
-                      {staffMembers.map(st => (
-                        <div
-                          key={st.id}
-                          className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-3"
-                        >
-                          <div>
-                            <div className="font-bold text-sm text-white">
-                              {st.name}
-                              {st.id === loggedInStaff.id && (
-                                <span className="ml-2 text-[10px] text-emerald-400 font-semibold">(You)</span>
-                              )}
-                            </div>
-                            <div className="text-xs text-zinc-400">{st.email}</div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="px-2.5 py-1 rounded-full bg-[#D4AF37]/15 text-[#F5D77F] text-xs font-bold">
-                              {st.role}
-                            </span>
-                            {loggedInStaff.role === 'Administrator' && st.id !== loggedInStaff.id && (
-                              <button
-                                onClick={() => handleDeleteStaffMember(st)}
-                                title={`Delete ${st.name}`}
-                                className="p-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 transition-colors"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {loggedInStaff.role === 'Administrator' && (
-                    <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
-                      <h2 className="text-lg font-black text-white">Add Staff Member</h2>
-                      <div className="space-y-3">
-                        <input
-                          type="text"
-                          placeholder="Full Name"
-                          value={newStaffForm.name}
-                          onChange={e => setNewStaffForm({ ...newStaffForm, name: e.target.value })}
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-xs text-white"
-                        />
-                        <input
-                          type="email"
-                          placeholder="Email Address"
-                          value={newStaffForm.email}
-                          onChange={e => setNewStaffForm({ ...newStaffForm, email: e.target.value })}
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-xs text-white"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Initial Password"
-                          value={newStaffForm.password}
-                          onChange={e => setNewStaffForm({ ...newStaffForm, password: e.target.value })}
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-xs text-white"
-                        />
-                        <select
-                          value={newStaffForm.role}
-                          onChange={e => setNewStaffForm({ ...newStaffForm, role: e.target.value })}
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-xs text-white"
-                        >
-                          <option value="Credit Officer">Credit Officer</option>
-                          <option value="Administrator">Administrator</option>
-                        </select>
-                        <button
-                          onClick={() => {
-                            if (!newStaffForm.name || !newStaffForm.email || !newStaffForm.password) return;
-                            setStaffMembers(prev => [
-                              ...prev,
-                              { id: `st-${Date.now()}`, ...newStaffForm, active: true }
-                            ]);
-                            appendAuditLog(
-                              `${loggedInStaff.name} (${loggedInStaff.role})`,
-                              'STAFF_ADDED',
-                              newStaffForm.email,
-                              `Added staff account for ${newStaffForm.name} (${newStaffForm.role}).`
-                            );
-                            setAppActionBanner(`Staff account created for ${newStaffForm.name}.`);
-                            setTimeout(() => setAppActionBanner(''), 3500);
-                            setNewStaffForm({ name: '', email: '', password: '', role: 'Credit Officer' });
-                          }}
-                          className="w-full py-2.5 rounded-xl bg-[#D4AF37] text-black font-extrabold text-xs"
-                        >
-                          Create Staff Account
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 3: SYSTEM, EMAIL & AUTOMATIC SMS GATEWAY CONFIG */}
-              {staffTab === 'settings' && (
-                <div className="grid md:grid-cols-2 gap-6">
-                  {/* Email Relay Config */}
-                  <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
-                    <div className="flex items-center gap-2 text-sm font-black text-white">
-                      <Mail className="w-4 h-4 text-[#D4AF37]" />
-                      Gmail SMTP Email Relay Configuration
-                    </div>
-                    <div className="space-y-3 text-xs">
-                      <div>
-                        <label className="block text-zinc-400 mb-1">SMTP Relay Endpoint URL</label>
-                        <input
-                          type="url"
-                          value={companySettings.emailBackendUrl}
-                          onChange={e =>
-                            setCompanySettings({ ...companySettings, emailBackendUrl: e.target.value })
-                          }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-zinc-400 mb-1">Internal Staff Alert Email</label>
-                        <input
-                          type="email"
-                          value={companySettings.internalNotificationEmail}
-                          onChange={e =>
-                            setCompanySettings({
-                              ...companySettings,
-                              internalNotificationEmail: e.target.value
-                            })
-                          }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
-                        />
-                      </div>
-                      <button
-                        onClick={handleTestEmailRelay}
-                        className="px-4 py-2.5 rounded-xl bg-[#D4AF37] text-black font-extrabold text-xs"
-                      >
-                        Send Test Email
-                      </button>
-                      {emailTestStatus && (
-                        <div
-                          className={`p-3 rounded-xl text-xs ${
-                            emailTestStatus.type === 'success'
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : emailTestStatus.type === 'error'
-                              ? 'bg-red-500/15 text-red-300'
-                              : 'bg-zinc-900 text-zinc-300'
-                          }`}
-                        >
-                          {emailTestStatus.text}
-                        </div>
+                        </>
                       )}
                     </div>
                   </div>
+                )}
 
-                  {/* Automatic SMS Gateway Config */}
-                  <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
-                    <div className="flex items-center gap-2 text-sm font-black text-white">
-                      <Phone className="w-4 h-4 text-sky-400" />
-                      Automatic SMS Gateway Configuration
+                {/* TAB 2: STAFF & ROLES */}
+                {staffTab === 'staff-roles' && (
+                  <div className="grid lg:grid-cols-12 gap-6">
+                    <div className="lg:col-span-5 rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
+                      <h2 className="text-base font-black text-white">Staff Directory</h2>
+                      {staffMgmtBanner && (
+                        <div className="rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 p-3 text-xs text-[#F5D77F]">
+                          {staffMgmtBanner}
+                        </div>
+                      )}
+                      <div className="space-y-2.5">
+                        {staffMembers.map(st => (
+                          <div
+                            key={st.id}
+                            className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-white truncate">{st.name}</div>
+                              <div className="text-xs text-zinc-400 truncate">{st.email}</div>
+                              <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D4AF37]/15 text-[#F5D77F]">
+                                {st.role}
+                              </span>
+                            </div>
+                            {loggedInStaff.role === 'Administrator' && (
+                              <button
+                                onClick={() => handleDeleteStaffMember(st)}
+                                className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-300 text-xs font-bold shrink-0"
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                    <div className="space-y-3 text-xs">
-                      <div>
-                        <label className="block text-zinc-400 mb-1">SMS Provider</label>
-                        <select
-                          value={companySettings.smsProvider}
-                          onChange={e =>
-                            setCompanySettings({ ...companySettings, smsProvider: e.target.value })
-                          }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+
+                    {loggedInStaff.role === 'Administrator' && (
+                      <form
+                        onSubmit={handleAddStaffMember}
+                        className="lg:col-span-7 rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4 text-xs"
+                      >
+                        <h2 className="text-base font-black text-white">Add New Staff Account</h2>
+                        <div className="grid sm:grid-cols-2 gap-4">
+                          <div>
+                            <label className="block text-zinc-400 mb-1">Full Name</label>
+                            <input
+                              type="text"
+                              value={newStaffName}
+                              onChange={e => setNewStaffName(e.target.value)}
+                              className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-zinc-400 mb-1">Email</label>
+                            <input
+                              type="email"
+                              value={newStaffEmail}
+                              onChange={e => setNewStaffEmail(e.target.value)}
+                              className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-zinc-400 mb-1">Password</label>
+                            <input
+                              type="password"
+                              value={newStaffPassword}
+                              onChange={e => setNewStaffPassword(e.target.value)}
+                              className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-zinc-400 mb-1">Role</label>
+                            <select
+                              value={newStaffRole}
+                              onChange={e => setNewStaffRole(e.target.value)}
+                              className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                            >
+                              <option value="Credit Officer">Credit Officer</option>
+                              <option value="Administrator">Administrator</option>
+                            </select>
+                          </div>
+                        </div>
+                        <button
+                          type="submit"
+                          className="px-4 py-2.5 rounded-xl bg-[#D4AF37] text-black font-extrabold"
                         >
-                          <option value="custom-webhook">Vercel / Serverless SMS Webhook</option>
-                          <option value="arkesel">Arkesel Ghana SMS API Relay</option>
-                          <option value="hubtel">Hubtel Ghana SMS API Relay</option>
-                          <option value="twilio">Twilio SMS Relay</option>
-                        </select>
-                      </div>
+                          Create Staff Account
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                )}
 
-                      <div>
-                        <label className="block text-zinc-400 mb-1">
-                          SMS Gateway Webhook / API Endpoint URL
-                        </label>
-                        <input
-                          type="url"
-                          value={companySettings.smsGatewayUrl}
-                          onChange={e =>
-                            setCompanySettings({ ...companySettings, smsGatewayUrl: e.target.value })
-                          }
-                          placeholder="https://your-sms-relay.vercel.app/api/send-sms"
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
-                        />
+                {/* TAB 3: SYSTEM & GATEWAY CONFIG */}
+                {staffTab === 'settings' && (
+                  <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {/* Email Relay Config */}
+                    <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
+                      <div className="flex items-center gap-2 text-sm font-black text-white">
+                        <Mail className="w-4 h-4 text-[#D4AF37]" />
+                        Email Relay Configuration
                       </div>
-
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-3 text-xs">
                         <div>
-                          <label className="block text-zinc-400 mb-1">Sender ID (Max 11 chars)</label>
+                          <label className="block text-zinc-400 mb-1">Email Relay URL</label>
+                          <input
+                            type="url"
+                            value={companySettings.emailBackendUrl}
+                            onChange={e =>
+                              setCompanySettings({
+                                ...companySettings,
+                                emailBackendUrl: e.target.value
+                              })
+                            }
+                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-zinc-400 mb-1">
+                            Admin Notification Email
+                          </label>
+                          <input
+                            type="email"
+                            value={companySettings.adminNotificationEmail}
+                            onChange={e =>
+                              setCompanySettings({
+                                ...companySettings,
+                                adminNotificationEmail: e.target.value
+                              })
+                            }
+                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          />
+                        </div>
+                        <label className="flex items-center gap-2 cursor-pointer text-zinc-300">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(companySettings.autoSendStatusEmail)}
+                            onChange={e =>
+                              setCompanySettings({
+                                ...companySettings,
+                                autoSendStatusEmail: e.target.checked
+                              })
+                            }
+                            className="accent-[#D4AF37]"
+                          />
+                          <span>Auto-Email on Status Change</span>
+                        </label>
+                        <button
+                          onClick={handleTestEmailRelay}
+                          className="px-4 py-2.5 rounded-xl bg-[#D4AF37] text-black font-extrabold text-xs"
+                        >
+                          Send Test Email
+                        </button>
+                        {emailTestStatus && (
+                          <div
+                            className={`p-3 rounded-xl text-xs ${
+                              emailTestStatus.type === 'success'
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : emailTestStatus.type === 'error'
+                                ? 'bg-red-500/15 text-red-300'
+                                : 'bg-zinc-900 text-zinc-300'
+                            }`}
+                          >
+                            {emailTestStatus.text}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Automatic SMS Gateway Config */}
+                    <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
+                      <div className="flex items-center gap-2 text-sm font-black text-white">
+                        <Phone className="w-4 h-4 text-blue-400" />
+                        Automatic SMS Gateway Configuration
+                      </div>
+                      <div className="space-y-3 text-xs">
+                        <div>
+                          <label className="block text-zinc-400 mb-1">SMS Provider</label>
+                          <select
+                            value={companySettings.smsProvider}
+                            onChange={e =>
+                              setCompanySettings({
+                                ...companySettings,
+                                smsProvider: e.target.value
+                              })
+                            }
+                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          >
+                            <option value="custom-webhook">
+                              Vercel / Serverless SMS Webhook
+                            </option>
+                            <option value="arkesel">Arkesel Ghana SMS Relay</option>
+                            <option value="hubtel">Hubtel SMS Relay</option>
+                            <option value="make-webhook">Make.com SMS Scenario Webhook</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-zinc-400 mb-1">
+                            SMS Gateway Webhook / API Endpoint URL
+                          </label>
+                          <input
+                            type="url"
+                            value={companySettings.smsGatewayUrl}
+                            onChange={e =>
+                              setCompanySettings({
+                                ...companySettings,
+                                smsGatewayUrl: e.target.value
+                              })
+                            }
+                            placeholder="https://your-sms-relay.vercel.app/api/send-sms"
+                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-zinc-400 mb-1">
+                            Sender ID (Max 11 chars)
+                          </label>
                           <input
                             type="text"
                             maxLength={11}
                             value={companySettings.smsSenderId}
                             onChange={e =>
-                              setCompanySettings({ ...companySettings, smsSenderId: e.target.value })
+                              setCompanySettings({
+                                ...companySettings,
+                                smsSenderId: e.target.value
+                              })
                             }
                             className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
                           />
                         </div>
-                        <div className="flex items-end pb-2">
-                          <label className="flex items-center gap-2 cursor-pointer text-zinc-300">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(companySettings.autoSendStatusSms)}
-                              onChange={e =>
-                                setCompanySettings({
-                                  ...companySettings,
-                                  autoSendStatusSms: e.target.checked
-                                })
-                              }
-                              className="accent-[#D4AF37]"
-                            />
-                            <span>Auto-SMS on Status Change</span>
-                          </label>
-                        </div>
-                      </div>
-
-                      <button
-                        onClick={handleTestSmsGateway}
-                        className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs"
-                      >
-                        Send Test SMS
-                      </button>
-
-                      {smsTestStatus && (
-                        <div
-                          className={`p-3 rounded-xl text-xs ${
-                            smsTestStatus.type === 'success'
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : smsTestStatus.type === 'error'
-                              ? 'bg-red-500/15 text-red-300'
-                              : 'bg-zinc-900 text-zinc-300'
-                          }`}
+                        <label className="flex items-center gap-2 cursor-pointer text-zinc-300">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(companySettings.autoSendStatusSms)}
+                            onChange={e =>
+                              setCompanySettings({
+                                ...companySettings,
+                                autoSendStatusSms: e.target.checked
+                              })
+                            }
+                            className="accent-[#D4AF37]"
+                          />
+                          <span>Auto-SMS on Submission &amp; Status Change</span>
+                        </label>
+                        <button
+                          onClick={handleTestSmsGateway}
+                          className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs"
                         >
-                          {smsTestStatus.text}
+                          Send Test SMS
+                        </button>
+                        {smsTestStatus && (
+                          <div
+                            className={`p-3 rounded-xl text-xs ${
+                              smsTestStatus.type === 'success'
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : smsTestStatus.type === 'error'
+                                ? 'bg-red-500/15 text-red-300'
+                                : 'bg-zinc-900 text-zinc-300'
+                            }`}
+                          >
+                            {smsTestStatus.text}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Automatic WhatsApp Gateway Config */}
+                    <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
+                      <div className="flex items-center gap-2 text-sm font-black text-white">
+                        <MessageSquare className="w-4 h-4 text-emerald-400" />
+                        Automatic WhatsApp Gateway Configuration
+                      </div>
+                      <div className="space-y-3 text-xs">
+                        <div>
+                          <label className="block text-zinc-400 mb-1">
+                            WhatsApp Gateway Provider
+                          </label>
+                          <select
+                            value={companySettings.whatsappProvider}
+                            onChange={e =>
+                              setCompanySettings({
+                                ...companySettings,
+                                whatsappProvider: e.target.value
+                              })
+                            }
+                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          >
+                            <option value="custom-webhook">
+                              Vercel / Serverless WhatsApp Webhook
+                            </option>
+                            <option value="meta-cloud-api">Meta WhatsApp Cloud API Relay</option>
+                            <option value="twilio-whatsapp">Twilio WhatsApp Relay</option>
+                            <option value="make-webhook">Make.com WhatsApp Scenario Webhook</option>
+                          </select>
                         </div>
-                      )}
+                        <div>
+                          <label className="block text-zinc-400 mb-1">
+                            WhatsApp Gateway Webhook / API Endpoint URL
+                          </label>
+                          <input
+                            type="url"
+                            value={companySettings.whatsappGatewayUrl}
+                            onChange={e =>
+                              setCompanySettings({
+                                ...companySettings,
+                                whatsappGatewayUrl: e.target.value
+                              })
+                            }
+                            placeholder="https://your-whatsapp-relay.vercel.app/api/send-whatsapp"
+                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          />
+                        </div>
+                        <label className="flex items-center gap-2 cursor-pointer text-zinc-300">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(companySettings.autoSendStatusWhatsApp)}
+                            onChange={e =>
+                              setCompanySettings({
+                                ...companySettings,
+                                autoSendStatusWhatsApp: e.target.checked
+                              })
+                            }
+                            className="accent-[#D4AF37]"
+                          />
+                          <span>Auto-WhatsApp on Submission &amp; Status Change</span>
+                        </label>
+                        <button
+                          onClick={handleTestWhatsAppGateway}
+                          className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs"
+                        >
+                          Send Test WhatsApp
+                        </button>
+                        {whatsappTestStatus && (
+                          <div
+                            className={`p-3 rounded-xl text-xs ${
+                              whatsappTestStatus.type === 'success'
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : whatsappTestStatus.type === 'error'
+                                ? 'bg-red-500/15 text-red-300'
+                                : 'bg-zinc-900 text-zinc-300'
+                            }`}
+                          >
+                            {whatsappTestStatus.text}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* TAB 4: AUDIT LOGS */}
-              {staffTab === 'audit' && (
-                <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-3">
-                  <h2 className="text-lg font-black text-white">System &amp; Staff Audit Trail</h2>
-                  <div className="space-y-2 max-h-[520px] overflow-y-auto text-xs">
-                    {auditLogs.map(log => (
-                      <div
-                        key={log.id}
-                        className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-wrap items-center justify-between gap-2"
-                      >
-                        <div>
-                          <span className="font-bold text-[#D4AF37]">{log.action}</span> &bull;{' '}
-                          <span className="text-white font-semibold">{log.target}</span>
-                          <div className="text-zinc-400 mt-0.5">{log.details}</div>
+                {/* TAB 4: AUDIT LOGS */}
+                {staffTab === 'audit' && (
+                  <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-3">
+                    <h2 className="text-base font-black text-white">Portal Audit Trail</h2>
+                    <div className="space-y-2 max-h-[500px] overflow-y-auto text-xs">
+                      {auditLogs.map(log => (
+                        <div
+                          key={log.id}
+                          className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div>
+                            <span className="font-bold text-[#D4AF37]">{log.action}</span>{' '}
+                            <span className="text-white font-semibold">({log.target})</span>
+                            <div className="text-zinc-400 mt-0.5">{log.details}</div>
+                          </div>
+                          <div className="text-right text-[11px] text-zinc-500">
+                            <div>{log.actor}</div>
+                            <div>{formatSubmissionDate(log.timestamp)}</div>
+                          </div>
                         </div>
-                        <div className="text-right text-[11px] text-zinc-500">
-                          <div>{log.actor}</div>
-                          <div>{formatSubmissionDate(log.timestamp)}</div>
-                        </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
-          )}
-        </main>
-      )}
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </main>
 
       {/* Footer */}
-      <footer className="mt-16 border-t border-zinc-800/80 bg-[#050505]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-400">
-          <div className="flex items-center gap-2.5">
-            <PowerCapitalLogo size="sm" />
-            <div>
-              <span className="font-black text-white">POWER CAPITAL</span> — Building Wealth with Trust
+      <footer className="border-t border-zinc-800/90 bg-[#050505] py-6 px-4 sm:px-6 text-xs text-zinc-400">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+          <PowerCapitalLogo size="sm" showTagline={false} />
+          <div className="text-center sm:text-right">
+            <div>WhatsApp: 0598509033 • Tel: 0200842320 • powercapitalloans@gmail.com</div>
+            <div className="text-[11px] text-zinc-500 mt-0.5">
+              POWER CAPITAL — Building Wealth with Trust
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <span>Tel: 0200842320</span>
-            <span>WhatsApp: 0598509033</span>
-            <span>Email: powercapitalloans@gmail.com</span>
           </div>
         </div>
       </footer>
