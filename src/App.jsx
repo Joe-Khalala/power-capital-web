@@ -1424,9 +1424,18 @@ export default function App() {
   const [emailTestStatus, setEmailTestStatus] = useState(null);
 
   // Repayment ledger draft state
+  const [isLedgerOpen, setIsLedgerOpen] = useState(false);
   const [ledgerAmountPaidDraft, setLedgerAmountPaidDraft] = useState('0');
   const [ledgerDeadlineDraft, setLedgerDeadlineDraft] = useState('');
   const [ledgerFullPaymentDone, setLedgerFullPaymentDone] = useState(false);
+  const [ledgerPaymentMethodDraft, setLedgerPaymentMethodDraft] = useState('Mobile Money');
+  const [ledgerMomoNetworkDraft, setLedgerMomoNetworkDraft] = useState('MTN Mobile Money');
+  const [ledgerMomoNumberDraft, setLedgerMomoNumberDraft] = useState('');
+  const [ledgerBankNameDraft, setLedgerBankNameDraft] = useState('');
+  const [ledgerBankAccountNameDraft, setLedgerBankAccountNameDraft] = useState('');
+  const [ledgerBankAccountNumberDraft, setLedgerBankAccountNumberDraft] = useState('');
+  const [ledgerPaymentDateDraft, setLedgerPaymentDateDraft] = useState('');
+  const [ledgerTransactionRefDraft, setLedgerTransactionRefDraft] = useState('');
 
   // Add staff form state
   const [newStaffName, setNewStaffName] = useState('');
@@ -1565,9 +1574,18 @@ export default function App() {
     setStatusNoteDraft('');
     setSmsCustomDraft('');
     const ledger = selectedApplication.repaymentLedger || {};
+    const disb = selectedApplication.disbursement || {};
     setLedgerAmountPaidDraft(String(ledger.amountPaid ?? 0));
     setLedgerDeadlineDraft(ledger.deadlineDate || '');
     setLedgerFullPaymentDone(Boolean(ledger.fullPaymentDone));
+    setLedgerPaymentMethodDraft(ledger.paymentMethod || disb.method || 'Mobile Money');
+    setLedgerMomoNetworkDraft(ledger.momoNetwork || disb.momoNetwork || 'MTN Mobile Money');
+    setLedgerMomoNumberDraft(ledger.momoNumber || disb.momoNumber || '');
+    setLedgerBankNameDraft(ledger.bankName || disb.bankName || '');
+    setLedgerBankAccountNameDraft(ledger.bankAccountName || disb.bankAccountName || '');
+    setLedgerBankAccountNumberDraft(ledger.bankAccountNumber || disb.bankAccountNumber || '');
+    setLedgerPaymentDateDraft(ledger.datePaid || '');
+    setLedgerTransactionRefDraft(ledger.transactionRef || '');
   }, [selectedApplication]);
 
   const filteredApplications = useMemo(() => {
@@ -2199,6 +2217,10 @@ export default function App() {
     const totalLoan = Number(selectedApplication.loan?.amount || 0);
     const paid = Math.max(0, Number(ledgerAmountPaidDraft) || 0);
     const remaining = ledgerFullPaymentDone ? 0 : Math.max(0, totalLoan - paid);
+    const paymentChannelSummary =
+      ledgerPaymentMethodDraft === 'Bank Account'
+        ? `${ledgerBankNameDraft || 'Bank'} (${ledgerBankAccountNumberDraft || 'N/A'})`
+        : `${ledgerMomoNetworkDraft || 'Mobile Money'} (${ledgerMomoNumberDraft || 'N/A'})`;
 
     const updatedApp = {
       ...selectedApplication,
@@ -2207,17 +2229,29 @@ export default function App() {
         amountPaid: paid,
         remainingBalance: remaining,
         fullPaymentDone: ledgerFullPaymentDone || remaining === 0,
-        deadlineDate: ledgerDeadlineDraft
+        deadlineDate: ledgerDeadlineDraft,
+        paymentMethod: ledgerPaymentMethodDraft,
+        momoNetwork: ledgerMomoNetworkDraft,
+        momoNumber: ledgerMomoNumberDraft.trim(),
+        bankName: ledgerBankNameDraft.trim(),
+        bankAccountName: ledgerBankAccountNameDraft.trim(),
+        bankAccountNumber: ledgerBankAccountNumberDraft.trim(),
+        datePaid: ledgerPaymentDateDraft,
+        transactionRef: ledgerTransactionRefDraft.trim(),
+        recordedBy: `${loggedInStaff.name} (${loggedInStaff.role})`,
+        recordedAt: nowIso
       }
     };
 
     setApplications(prev => prev.map(a => (a.id === updatedApp.id ? updatedApp : a)));
-    setAppActionBanner('Repayment ledger updated.');
+    setAppActionBanner('Repayment ledger & payment method details updated.');
     appendAuditLog(
       `${loggedInStaff.name} (${loggedInStaff.role})`,
       'REPAYMENT_LEDGER_UPDATED',
       updatedApp.referenceNumber,
-      `Paid: ${formatGHS(paid)}, Remaining: ${formatGHS(remaining)}.`
+      `Paid: ${formatGHS(paid)} via ${paymentChannelSummary}, Date Paid: ${
+        ledgerPaymentDateDraft || 'N/A'
+      }, Remaining: ${formatGHS(remaining)}.`
     );
     try {
       await upsertSupabaseApplication(updatedApp);
@@ -3272,7 +3306,7 @@ export default function App() {
                 </div>
 
                 {loginError && (
-                  <div className="rounded-xl bg-red-500/15 border border-red-500/40 p-3 text-xs text-red-200">
+                  <div className="rounded-xl bg-red-500/15 border border-red-500/40 p-3 text-xs text-red-300">
                     {loginError}
                   </div>
                 )}
@@ -3282,8 +3316,10 @@ export default function App() {
                     <label className="block text-zinc-400 mb-1">Staff Email</label>
                     <input
                       type="email"
+                      required
                       value={loginEmail}
                       onChange={e => setLoginEmail(e.target.value)}
+                      placeholder="name@powercapital.com.gh"
                       className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
                     />
                   </div>
@@ -3292,6 +3328,7 @@ export default function App() {
                     <div className="relative">
                       <input
                         type={showPassword ? 'text' : 'password'}
+                        required
                         value={loginPassword}
                         onChange={e => setLoginPassword(e.target.value)}
                         className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 pr-10 text-white"
@@ -3301,34 +3338,30 @@ export default function App() {
                         onClick={() => setShowPassword(p => !p)}
                         className="absolute right-3 top-2.5 text-zinc-400 hover:text-white"
                       >
-                        {showPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
                   </div>
                   <button
                     type="submit"
-                    className="w-full py-2.5 rounded-xl bg-[#D4AF37] text-black font-extrabold text-xs"
+                    className="w-full py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-black font-extrabold text-sm transition"
                   >
-                    Sign In to Portal
+                    Sign In
                   </button>
                 </form>
               </div>
             ) : (
               <div className="space-y-6">
-                {/* Staff Top Header */}
+                {/* Staff Header & Cloud Sync */}
                 <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
                   <div>
+                    <div className="text-xs text-zinc-400">Signed in as</div>
                     <div className="text-base font-black text-white">
                       {loggedInStaff.name}{' '}
-                      <span className="text-xs font-semibold text-[#D4AF37]">
+                      <span className="text-xs font-bold text-[#D4AF37]">
                         ({loggedInStaff.role})
                       </span>
                     </div>
-                    <div className="text-xs text-zinc-400">{loggedInStaff.email}</div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -3336,31 +3369,23 @@ export default function App() {
                       onClick={syncWithCloud}
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border ${
                         cloudSyncStatus === 'synced'
-                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                          : cloudSyncStatus === 'error'
-                          ? 'bg-red-500/15 text-red-300 border-red-500/30'
-                          : 'bg-zinc-900 text-zinc-200 border-zinc-700'
+                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                          : 'bg-zinc-900 border-zinc-700 text-zinc-200'
                       }`}
                     >
                       {cloudSyncStatus === 'synced' ? (
                         <Cloud className="w-3.5 h-3.5" />
                       ) : (
-                        <CloudOff className="w-3.5 h-3.5" />
+                        <RefreshCw className="w-3.5 h-3.5" />
                       )}
-                      {cloudSyncStatus === 'syncing'
-                        ? 'Syncing...'
-                        : cloudSyncStatus === 'synced'
-                        ? `Cloud Synced${lastSyncedAt ? ` · ${lastSyncedAt}` : ''}`
-                        : 'Retry Cloud Sync'}
+                      {cloudSyncStatus === 'synced'
+                        ? `Cloud Synced${lastSyncedAt ? ` (${lastSyncedAt})` : ''}`
+                        : 'Sync Cloud'}
                     </button>
 
                     <button
-                      onClick={() => {
-                        setLoggedInStaff(null);
-                        setLoginEmail('');
-                        setLoginPassword('');
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200"
+                      onClick={() => setLoggedInStaff(null)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                       Sign Out
@@ -3368,33 +3393,33 @@ export default function App() {
                   </div>
                 </div>
 
-                {cloudSyncStatus === 'error' && cloudSyncError && (
-                  <div className="rounded-xl bg-red-500/10 border border-red-500/40 p-3.5 text-xs text-red-200">
-                    <strong>Cloud Sync Notice:</strong> {cloudSyncError}
+                {cloudSyncError && (
+                  <div className="rounded-xl bg-red-500/15 border border-red-500/40 p-3 text-xs text-red-300">
+                    Cloud Sync Notice: {cloudSyncError}
                   </div>
                 )}
 
                 {/* Staff Tabs */}
                 <div className="flex flex-wrap gap-2">
                   {[
-                    { id: 'applications', label: 'Applications', icon: FileText },
+                    { id: 'applications', label: 'Loan Applications', icon: Briefcase },
                     { id: 'staff-roles', label: 'Staff & Roles', icon: Users },
                     { id: 'settings', label: 'System & Gateway Config', icon: Settings },
                     { id: 'audit', label: 'Audit Logs', icon: History }
-                  ].map(t => {
-                    const Icon = t.icon;
+                  ].map(tab => {
+                    const Icon = tab.icon;
                     return (
                       <button
-                        key={t.id}
-                        onClick={() => setStaffTab(t.id)}
-                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold transition ${
-                          staffTab === t.id
+                        key={tab.id}
+                        onClick={() => setStaffTab(tab.id)}
+                        className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition ${
+                          staffTab === tab.id
                             ? 'bg-[#D4AF37] text-black'
-                            : 'bg-[#101010] text-zinc-300 border border-zinc-800 hover:text-white'
+                            : 'bg-[#101010] text-zinc-300 border border-zinc-800 hover:border-zinc-700'
                         }`}
                       >
-                        <Icon className="w-3.5 h-3.5" />
-                        {t.label}
+                        <Icon className="w-4 h-4" />
+                        {tab.label}
                       </button>
                     );
                   })}
@@ -3403,42 +3428,41 @@ export default function App() {
                 {/* TAB 1: APPLICATIONS */}
                 {staffTab === 'applications' && (
                   <div className="grid lg:grid-cols-12 gap-6">
-                    <div className="lg:col-span-5 rounded-2xl bg-[#101010] border border-zinc-800 p-4 space-y-3">
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={searchFilter}
-                          onChange={e => setSearchFilter(e.target.value)}
-                          placeholder="Search ref, name, phone..."
-                          className="flex-1 rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-xs text-white"
-                        />
-                        <select
-                          value={statusFilter}
-                          onChange={e => setStatusFilter(e.target.value)}
-                          className="rounded-xl bg-zinc-950 border border-zinc-800 px-2.5 py-2 text-xs text-white"
-                        >
-                          <option value="ALL">All Statuses</option>
-                          {REQUIRED_APPLICATION_STATUSES.map(st => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                    {/* Applications List */}
+                    <div className="lg:col-span-4 rounded-2xl bg-[#101010] border border-zinc-800 p-4 space-y-3">
+                      <input
+                        type="text"
+                        value={searchFilter}
+                        onChange={e => setSearchFilter(e.target.value)}
+                        placeholder="Search ref, name, phone, Ghana Card..."
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-xs text-white"
+                      />
+                      <select
+                        value={statusFilter}
+                        onChange={e => setStatusFilter(e.target.value)}
+                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-xs text-white"
+                      >
+                        <option value="ALL">All Statuses ({applications.length})</option>
+                        {REQUIRED_APPLICATION_STATUSES.map(st => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
 
-                      <div className="space-y-2 max-h-[600px] overflow-y-auto">
+                      <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
                         {filteredApplications.map(app => (
                           <button
                             key={app.id}
                             onClick={() => setSelectedAppId(app.id)}
                             className={`w-full text-left p-3.5 rounded-xl border transition ${
                               selectedApplication?.id === app.id
-                                ? 'bg-zinc-900 border-[#D4AF37]'
-                                : 'bg-zinc-950 border-zinc-800/80 hover:border-zinc-700'
+                                ? 'bg-[#D4AF37]/10 border-[#D4AF37]'
+                                : 'bg-zinc-950 border-zinc-800 hover:border-zinc-700'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-extrabold text-[#D4AF37]">
+                              <span className="text-[11px] font-extrabold text-[#D4AF37]">
                                 {app.referenceNumber}
                               </span>
                               <span
@@ -3452,18 +3476,20 @@ export default function App() {
                             <div className="text-sm font-bold text-white mt-1">
                               {app.personal?.fullName}
                             </div>
-                            <div className="text-xs text-zinc-400 mt-0.5 flex items-center justify-between">
-                              <span>{app.loan?.productName}</span>
-                              <span>{formatGHS(app.loan?.amount)}</span>
+                            <div className="text-xs text-zinc-400 mt-0.5">
+                              {app.loan?.productName} • {formatGHS(app.loan?.amount)}
                             </div>
                           </button>
                         ))}
                       </div>
                     </div>
 
-                    <div className="lg:col-span-7 rounded-2xl bg-[#101010] border border-zinc-800 p-5 sm:p-6 space-y-5">
+                    {/* Selected Application Inspection & Messaging */}
+                    <div className="lg:col-span-8 rounded-2xl bg-[#101010] border border-zinc-800 p-5 sm:p-6 space-y-5">
                       {!selectedApplication ? (
-                        <div className="text-xs text-zinc-400">Select an application to inspect.</div>
+                        <div className="text-xs text-zinc-400">
+                          Select an application from the list to inspect details.
+                        </div>
                       ) : (
                         <>
                           {appActionBanner && (
@@ -3481,8 +3507,9 @@ export default function App() {
                                 {selectedApplication.personal?.fullName}
                               </h2>
                               <div className="text-xs text-zinc-400 mt-0.5">
-                                {selectedApplication.personal?.phone} •{' '}
-                                {selectedApplication.personal?.email}
+                                {selectedApplication.loan?.productName} •{' '}
+                                {formatGHS(selectedApplication.loan?.amount)} • Submitted{' '}
+                                {formatSubmissionDate(selectedApplication.submittedAt)}
                               </div>
                             </div>
 
@@ -3495,42 +3522,40 @@ export default function App() {
                                   buildApplicantDirectMessage(selectedApplication)
                                 )}`}
                                 target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs font-bold"
                               >
                                 <MessageSquare className="w-3.5 h-3.5" />
-                                WhatsApp
+                                WhatsApp Link
                               </a>
-
                               <button
                                 onClick={handleSendAutomaticWhatsAppToApplicant}
                                 disabled={isSendingWhatsApp}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-extrabold disabled:opacity-50"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 text-black text-xs font-extrabold disabled:opacity-50"
                               >
                                 <Send className="w-3.5 h-3.5" />
                                 {isSendingWhatsApp ? 'Sending WA...' : 'Send Auto WhatsApp'}
                               </button>
-
                               <button
                                 onClick={handleSendAutomaticSmsToApplicant}
                                 disabled={isSendingSms}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold disabled:opacity-50"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-500 text-white text-xs font-extrabold disabled:opacity-50"
                               >
                                 <Phone className="w-3.5 h-3.5" />
                                 {isSendingSms ? 'Sending SMS...' : 'Send Auto SMS'}
                               </button>
-
                               {loggedInStaff.role === 'Administrator' && (
                                 <button
+                                  type="button"
                                   onClick={() =>
                                     setPendingDeleteConfirm({
                                       type: 'application',
                                       item: selectedApplication,
                                       title: 'Confirm Application Deletion',
-                                      message: `Are you sure you want to delete application ${selectedApplication.referenceNumber} (${selectedApplication.personal?.fullName})?`
+                                      message: `Are you sure you want to permanently delete application ${selectedApplication.referenceNumber} for ${selectedApplication.personal?.fullName || 'this applicant'}?`
                                     })
                                   }
-                                  className="px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-300 text-xs font-bold"
+                                  className="px-3 py-1.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-bold"
                                 >
                                   Delete
                                 </button>
@@ -3538,16 +3563,30 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* Status Workflow Update */}
-                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-3 text-xs">
-                            <div className="font-extrabold uppercase text-zinc-300">
-                              Update Workflow Status
+                          {/* Custom Direct Message Box */}
+                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-2">
+                            <label className="block text-[11px] font-bold text-zinc-400">
+                              Custom WhatsApp / SMS Message (leave blank to use default status message)
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={smsCustomDraft}
+                              onChange={e => setSmsCustomDraft(e.target.value)}
+                              placeholder={buildApplicantDirectMessage(selectedApplication)}
+                              className="w-full rounded-xl bg-zinc-900 border border-zinc-800 p-2.5 text-xs text-white"
+                            />
+                          </div>
+
+                          {/* Status Update Controls */}
+                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-3">
+                            <div className="text-xs font-extrabold uppercase text-[#D4AF37]">
+                              Update Application Status
                             </div>
-                            <div className="grid sm:grid-cols-2 gap-3">
+                            <div className="grid sm:grid-cols-3 gap-3 text-xs">
                               <select
                                 value={nextStatusDraft}
                                 onChange={e => setNextStatusDraft(e.target.value)}
-                                className="rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2.5 text-white"
+                                className="rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
                               >
                                 {REQUIRED_APPLICATION_STATUSES.map(st => (
                                   <option key={st} value={st}>
@@ -3559,109 +3598,471 @@ export default function App() {
                                 type="text"
                                 value={statusNoteDraft}
                                 onChange={e => setStatusNoteDraft(e.target.value)}
-                                placeholder="Optional applicant note or requested info..."
-                                className="rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2.5 text-white"
+                                placeholder="Public status note for applicant..."
+                                className="sm:col-span-2 rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
                               />
                             </div>
                             <button
                               onClick={handleUpdateApplicationStatus}
-                              className="px-4 py-2 rounded-xl bg-[#D4AF37] text-black font-extrabold"
+                              className="px-4 py-2 rounded-xl bg-[#D4AF37] text-black font-extrabold text-xs"
                             >
-                              Save Status Update
+                              Save Status &amp; Notify Applicant
                             </button>
                           </div>
 
-                          {/* Custom Direct Message Composer */}
-                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-2.5 text-xs">
-                            <div className="font-extrabold uppercase text-zinc-300">
-                              Custom SMS / WhatsApp Message (Optional)
+                          {/* Applicant, Employment, Loan, Disbursement & Guarantor Details */}
+                          <div className="grid sm:grid-cols-2 gap-4 text-xs">
+                            <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-1.5">
+                              <div className="font-extrabold text-[#D4AF37] uppercase">
+                                1. Personal Details
+                              </div>
+                              <div>Ghana Card: {selectedApplication.personal?.ghanaCard}</div>
+                              <div>Phone: {selectedApplication.personal?.phone}</div>
+                              <div>WhatsApp: {selectedApplication.personal?.whatsapp || 'N/A'}</div>
+                              <div>Email: {selectedApplication.personal?.email}</div>
+                              <div>
+                                Address: {selectedApplication.personal?.address},{' '}
+                                {selectedApplication.personal?.town} (
+                                {selectedApplication.personal?.region})
+                              </div>
                             </div>
-                            <textarea
-                              rows={2}
-                              value={smsCustomDraft}
-                              onChange={e => setSmsCustomDraft(e.target.value)}
-                              placeholder="Leave blank to send standard status update, or type a custom message..."
-                              className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
-                            />
+
+                            <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-1.5">
+                              <div className="font-extrabold text-[#D4AF37] uppercase">
+                                2. Employment &amp; Income
+                              </div>
+                              <div>Status: {selectedApplication.employment?.status}</div>
+                              <div>Employer: {selectedApplication.employment?.employerName}</div>
+                              <div>Occupation: {selectedApplication.employment?.occupation}</div>
+                              <div>
+                                Monthly Income:{' '}
+                                {formatGHS(selectedApplication.employment?.monthlyIncome)}
+                              </div>
+                            </div>
+
+                            <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-1.5">
+                              <div className="font-extrabold text-[#D4AF37] uppercase">
+                                3. Loan &amp; Disbursement
+                              </div>
+                              <div>Facility: {selectedApplication.loan?.productName}</div>
+                              <div>Amount: {formatGHS(selectedApplication.loan?.amount)}</div>
+                              <div>Method: {selectedApplication.disbursement?.method}</div>
+                              <div>
+                                Account:{' '}
+                                {selectedApplication.disbursement?.method === 'Mobile Money'
+                                  ? `${selectedApplication.disbursement?.momoNetwork} (${selectedApplication.disbursement?.momoNumber})`
+                                  : `${selectedApplication.disbursement?.bankName} (${selectedApplication.disbursement?.bankAccountNumber})`}
+                              </div>
+                            </div>
+
+                            <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-1.5">
+                              <div className="font-extrabold text-[#D4AF37] uppercase">
+                                4. Guarantor Details
+                              </div>
+                              <div>Name: {selectedApplication.guarantor?.fullName || 'N/A'}</div>
+                              <div>
+                                Relationship: {selectedApplication.guarantor?.relationship || 'N/A'}
+                              </div>
+                              <div>Phone: {selectedApplication.guarantor?.phone || 'N/A'}</div>
+                              <div>
+                                Ghana Card: {selectedApplication.guarantor?.ghanaCard || 'N/A'}
+                              </div>
+                              <div>Address: {selectedApplication.guarantor?.address || 'N/A'}</div>
+                            </div>
                           </div>
 
-                          {/* Guarantor Details */}
-                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-2 text-xs">
-                            <div className="font-extrabold uppercase text-[#D4AF37]">
-                              Guarantor Details
-                            </div>
-                            <div className="grid sm:grid-cols-2 gap-2 text-zinc-300">
-                              <div>
-                                <span className="text-zinc-500">Name:</span>{' '}
-                                {selectedApplication.guarantor?.fullName || 'N/A'}
+                          {/* Repayment Ledger (Clickable Accordion with Full Repayment Details & Form) */}
+                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 overflow-hidden text-xs">
+                            <button
+                              type="button"
+                              onClick={() => setIsLedgerOpen(prev => !prev)}
+                              className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-zinc-900/70 transition"
+                            >
+                              <div className="flex items-center gap-2.5">
+                                <span className="font-extrabold uppercase text-[#D4AF37]">
+                                  Repayment Ledger
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    selectedApplication.repaymentLedger?.fullPaymentDone
+                                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                      : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                  }`}
+                                >
+                                  {selectedApplication.repaymentLedger?.fullPaymentDone
+                                    ? 'Paid in Full'
+                                    : `Balance: ${formatGHS(
+                                        selectedApplication.repaymentLedger?.remainingBalance ??
+                                          selectedApplication.loan?.amount ??
+                                          0
+                                      )}`}
+                                </span>
                               </div>
-                              <div>
-                                <span className="text-zinc-500">Relationship:</span>{' '}
-                                {selectedApplication.guarantor?.relationship || 'N/A'}
-                              </div>
-                              <div>
-                                <span className="text-zinc-500">Phone:</span>{' '}
-                                {selectedApplication.guarantor?.phone || 'N/A'}
-                              </div>
-                              <div>
-                                <span className="text-zinc-500">Ghana Card:</span>{' '}
-                                {selectedApplication.guarantor?.ghanaCard || 'N/A'}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Repayment Ledger */}
-                          <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-4 space-y-3 text-xs">
-                            <div className="font-extrabold uppercase text-zinc-300">
-                              Repayment Ledger
-                            </div>
-                            <div className="grid sm:grid-cols-3 gap-3">
-                              <div>
-                                <label className="block text-zinc-400 mb-1">Amount Paid (GHS)</label>
-                                <input
-                                  type="number"
-                                  value={ledgerAmountPaidDraft}
-                                  onChange={e => setLedgerAmountPaidDraft(e.target.value)}
-                                  className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-zinc-400">
+                                {isLedgerOpen ? 'Hide Details' : 'Click to Reveal Full Details'}
+                                <ChevronRight
+                                  className={`w-4 h-4 text-[#D4AF37] transition-transform ${
+                                    isLedgerOpen ? 'rotate-90' : ''
+                                  }`}
                                 />
-                              </div>
-                              <div>
-                                <label className="block text-zinc-400 mb-1">Deadline Date</label>
-                                <input
-                                  type="date"
-                                  value={ledgerDeadlineDraft}
-                                  onChange={e => setLedgerDeadlineDraft(e.target.value)}
-                                  className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
-                                />
-                              </div>
-                              <div className="flex items-end pb-1">
-                                <label className="flex items-center gap-2 cursor-pointer text-zinc-300">
-                                  <input
-                                    type="checkbox"
-                                    checked={ledgerFullPaymentDone}
-                                    onChange={e => setLedgerFullPaymentDone(e.target.checked)}
-                                    className="accent-[#D4AF37]"
-                                  />
-                                  <span>Full Payment Done</span>
-                                </label>
-                              </div>
-                            </div>
-                            <div className="flex items-center justify-between">
-                              <span className="text-zinc-400">
-                                Remaining Balance:{' '}
-                                <strong className="text-white">
-                                  {formatGHS(
-                                    selectedApplication.repaymentLedger?.remainingBalance ?? 0
-                                  )}
-                                </strong>
                               </span>
-                              <button
-                                onClick={handleSaveRepaymentLedger}
-                                className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white font-bold"
-                              >
-                                Save Ledger
-                              </button>
-                            </div>
+                            </button>
+
+                            {isLedgerOpen && (
+                              <div className="p-4 pt-0 border-t border-zinc-800/80 space-y-4">
+                                {/* Full Repayment Summary Snapshot */}
+                                <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 p-3.5 space-y-2.5 mt-3">
+                                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#F5D77F]">
+                                    Full Applicant Repayment Details
+                                  </div>
+                                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-zinc-300">
+                                    <div>
+                                      <span className="text-zinc-500 block text-[10px]">
+                                        Principal Loan Amount
+                                      </span>
+                                      <strong className="text-white">
+                                        {formatGHS(selectedApplication.loan?.amount ?? 0)}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-zinc-500 block text-[10px]">
+                                        Amount Paid
+                                      </span>
+                                      <strong className="text-emerald-400">
+                                        {formatGHS(
+                                          selectedApplication.repaymentLedger?.amountPaid ?? 0
+                                        )}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-zinc-500 block text-[10px]">
+                                        Remaining Balance
+                                      </span>
+                                      <strong className="text-amber-300">
+                                        {formatGHS(
+                                          selectedApplication.repaymentLedger?.remainingBalance ??
+                                            selectedApplication.loan?.amount ??
+                                            0
+                                        )}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-zinc-500 block text-[10px]">
+                                        Means of Payment
+                                      </span>
+                                      <strong className="text-white">
+                                        {selectedApplication.repaymentLedger?.paymentMethod ||
+                                          selectedApplication.disbursement?.method ||
+                                          'Not Recorded'}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-zinc-500 block text-[10px]">
+                                        Account / MoMo Details
+                                      </span>
+                                      <strong className="text-white">
+                                        {(selectedApplication.repaymentLedger?.paymentMethod ||
+                                          selectedApplication.disbursement?.method) ===
+                                        'Bank Account'
+                                          ? `${
+                                              selectedApplication.repaymentLedger?.bankName ||
+                                              selectedApplication.disbursement?.bankName ||
+                                              'Bank'
+                                            } • ${
+                                              selectedApplication.repaymentLedger
+                                                ?.bankAccountNumber ||
+                                              selectedApplication.disbursement
+                                                ?.bankAccountNumber ||
+                                              'N/A'
+                                            }${
+                                              selectedApplication.repaymentLedger
+                                                ?.bankAccountName ||
+                                              selectedApplication.disbursement?.bankAccountName
+                                                ? ` (${
+                                                    selectedApplication.repaymentLedger
+                                                      ?.bankAccountName ||
+                                                    selectedApplication.disbursement
+                                                      ?.bankAccountName
+                                                  })`
+                                                : ''
+                                            }`
+                                          : `${
+                                              selectedApplication.repaymentLedger?.momoNetwork ||
+                                              selectedApplication.disbursement?.momoNetwork ||
+                                              'Mobile Money'
+                                            } • ${
+                                              selectedApplication.repaymentLedger?.momoNumber ||
+                                              selectedApplication.disbursement?.momoNumber ||
+                                              'N/A'
+                                            }`}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-zinc-500 block text-[10px]">
+                                        Date Paid
+                                      </span>
+                                      <strong className="text-white">
+                                        {selectedApplication.repaymentLedger?.datePaid
+                                          ? formatSubmissionDate(
+                                              selectedApplication.repaymentLedger.datePaid
+                                            )
+                                          : 'Not Paid Yet'}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-zinc-500 block text-[10px]">
+                                        Repayment Deadline
+                                      </span>
+                                      <strong className="text-white">
+                                        {selectedApplication.repaymentLedger?.deadlineDate
+                                          ? formatSubmissionDate(
+                                              selectedApplication.repaymentLedger.deadlineDate
+                                            )
+                                          : 'Not Set'}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-zinc-500 block text-[10px]">
+                                        Transaction / Receipt Ref
+                                      </span>
+                                      <strong className="text-white">
+                                        {selectedApplication.repaymentLedger?.transactionRef ||
+                                          'N/A'}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span className="text-zinc-500 block text-[10px]">
+                                        Payment Status
+                                      </span>
+                                      <strong
+                                        className={
+                                          selectedApplication.repaymentLedger?.fullPaymentDone
+                                            ? 'text-emerald-400'
+                                            : 'text-amber-300'
+                                        }
+                                      >
+                                        {selectedApplication.repaymentLedger?.fullPaymentDone
+                                          ? 'Completed (Full Payment Done)'
+                                          : 'Active / Part Payment'}
+                                      </strong>
+                                    </div>
+                                  </div>
+                                  {selectedApplication.repaymentLedger?.recordedBy && (
+                                    <div className="text-[10px] text-zinc-400 pt-1 border-t border-zinc-800">
+                                      Last updated by{' '}
+                                      <span className="text-zinc-200">
+                                        {selectedApplication.repaymentLedger.recordedBy}
+                                      </span>
+                                      {selectedApplication.repaymentLedger.recordedAt
+                                        ? ` on ${formatSubmissionDate(
+                                            selectedApplication.repaymentLedger.recordedAt
+                                          )}`
+                                        : ''}
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* Staff & Admin Repayment Entry Form */}
+                                <div className="space-y-3">
+                                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-300">
+                                    Record / Update Repayment &amp; Means of Payment
+                                  </div>
+
+                                  <div className="grid sm:grid-cols-3 gap-3">
+                                    <div>
+                                      <label className="block text-zinc-400 mb-1">
+                                        Means of Payment
+                                      </label>
+                                      <select
+                                        value={ledgerPaymentMethodDraft}
+                                        onChange={e =>
+                                          setLedgerPaymentMethodDraft(e.target.value)
+                                        }
+                                        className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                      >
+                                        <option value="Mobile Money">Mobile Money</option>
+                                        <option value="Bank Account">Bank Account</option>
+                                      </select>
+                                    </div>
+
+                                    {ledgerPaymentMethodDraft === 'Mobile Money' ? (
+                                      <>
+                                        <div>
+                                          <label className="block text-zinc-400 mb-1">
+                                            MoMo Network
+                                          </label>
+                                          <select
+                                            value={ledgerMomoNetworkDraft}
+                                            onChange={e =>
+                                              setLedgerMomoNetworkDraft(e.target.value)
+                                            }
+                                            className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                          >
+                                            <option value="MTN Mobile Money">
+                                              MTN Mobile Money
+                                            </option>
+                                            <option value="Telecel Cash">Telecel Cash</option>
+                                            <option value="AT Money">AT Money</option>
+                                          </select>
+                                        </div>
+                                        <div>
+                                          <label className="block text-zinc-400 mb-1">
+                                            MoMo Number Used
+                                          </label>
+                                          <input
+                                            type="tel"
+                                            placeholder="024XXXXXXX"
+                                            value={ledgerMomoNumberDraft}
+                                            onChange={e =>
+                                              setLedgerMomoNumberDraft(e.target.value)
+                                            }
+                                            className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                          />
+                                        </div>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <div>
+                                          <label className="block text-zinc-400 mb-1">
+                                            Bank Name
+                                          </label>
+                                          <input
+                                            type="text"
+                                            placeholder="e.g. GCB Bank PLC"
+                                            value={ledgerBankNameDraft}
+                                            onChange={e =>
+                                              setLedgerBankNameDraft(e.target.value)
+                                            }
+                                            className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                          />
+                                        </div>
+                                        <div>
+                                          <label className="block text-zinc-400 mb-1">
+                                            Bank Account Number
+                                          </label>
+                                          <input
+                                            type="text"
+                                            placeholder="Account number"
+                                            value={ledgerBankAccountNumberDraft}
+                                            onChange={e =>
+                                              setLedgerBankAccountNumberDraft(e.target.value)
+                                            }
+                                            className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                          />
+                                        </div>
+                                      </>
+                                    )}
+                                  </div>
+
+                                  {ledgerPaymentMethodDraft === 'Bank Account' && (
+                                    <div>
+                                      <label className="block text-zinc-400 mb-1">
+                                        Bank Account Name
+                                      </label>
+                                      <input
+                                        type="text"
+                                        placeholder="Account holder name"
+                                        value={ledgerBankAccountNameDraft}
+                                        onChange={e =>
+                                          setLedgerBankAccountNameDraft(e.target.value)
+                                        }
+                                        className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                      />
+                                    </div>
+                                  )}
+
+                                  <div className="grid sm:grid-cols-3 gap-3">
+                                    <div>
+                                      <label className="block text-zinc-400 mb-1">
+                                        Amount Paid (GHS)
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        value={ledgerAmountPaidDraft}
+                                        onChange={e => setLedgerAmountPaidDraft(e.target.value)}
+                                        className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-zinc-400 mb-1">Date Paid</label>
+                                      <input
+                                        type="date"
+                                        value={ledgerPaymentDateDraft}
+                                        onChange={e => setLedgerPaymentDateDraft(e.target.value)}
+                                        className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-zinc-400 mb-1">
+                                        Repayment Deadline
+                                      </label>
+                                      <input
+                                        type="date"
+                                        value={ledgerDeadlineDraft}
+                                        onChange={e => setLedgerDeadlineDraft(e.target.value)}
+                                        className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div className="grid sm:grid-cols-2 gap-3 items-end">
+                                    <div>
+                                      <label className="block text-zinc-400 mb-1">
+                                        Transaction ID / Receipt Reference (Optional)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        placeholder="e.g. MoMo Txn ID or Bank Ref"
+                                        value={ledgerTransactionRefDraft}
+                                        onChange={e =>
+                                          setLedgerTransactionRefDraft(e.target.value)
+                                        }
+                                        className="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-2 text-white"
+                                      />
+                                    </div>
+                                    <div className="pb-1.5">
+                                      <label className="flex items-center gap-2 cursor-pointer text-zinc-300">
+                                        <input
+                                          type="checkbox"
+                                          checked={ledgerFullPaymentDone}
+                                          onChange={e =>
+                                            setLedgerFullPaymentDone(e.target.checked)
+                                          }
+                                          className="accent-[#D4AF37]"
+                                        />
+                                        <span>Mark Full Payment Done</span>
+                                      </label>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
+                                    <span className="text-zinc-400">
+                                      Calculated Remaining Balance:{' '}
+                                      <strong className="text-white">
+                                        {formatGHS(
+                                          ledgerFullPaymentDone
+                                            ? 0
+                                            : Math.max(
+                                                0,
+                                                Number(selectedApplication.loan?.amount || 0) -
+                                                  (Number(ledgerAmountPaidDraft) || 0)
+                                              )
+                                        )}
+                                      </strong>
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={handleSaveRepaymentLedger}
+                                      className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-black font-extrabold"
+                                    >
+                                      Save Repayment Details
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
                           </div>
 
                           {/* Internal Notes */}
