@@ -43,6 +43,7 @@ const SUPABASE_URL = 'https://ezthyijhwpeqmahuwqbs.supabase.co';
 const SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6dGh5aWpod3BlcW1haHV3cWJzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMDUyNzUsImV4cCI6MjExMTc4MTI3NX0.a0_vPZBIs5saVdluPqcYE4LCQtv-Dmv2wz5XTg2whQQ';
 const SUPABASE_TABLE = 'loan_applications';
+const STAFF_ROSTER_DOC_ID = 'pc-system-staff-roster-v1';
 
 function isSupabaseConfigured() {
   return (
@@ -76,6 +77,7 @@ async function fetchSupabaseApplications() {
   const rows = await response.json();
   if (!Array.isArray(rows)) return [];
   return rows
+    .filter(row => row?.id !== STAFF_ROSTER_DOC_ID)
     .map(row => {
       const payload = row?.payload || {};
       return {
@@ -88,6 +90,45 @@ async function fetchSupabaseApplications() {
       };
     })
     .filter(item => Boolean(item.id && item.referenceNumber));
+}
+
+async function fetchSupabaseStaffRoster() {
+  if (!isSupabaseConfigured()) return null;
+  const response = await fetch(
+    `${SUPABASE_URL}/rest/v1/${SUPABASE_TABLE}?id=eq.${encodeURIComponent(STAFF_ROSTER_DOC_ID)}&select=id,payload`,
+    {
+      method: 'GET',
+      headers: getSupabaseHeaders()
+    }
+  );
+  if (!response.ok) return null;
+  const rows = await response.json();
+  const roster = rows?.[0]?.payload?.staffMembers;
+  return Array.isArray(roster) && roster.length > 0 ? roster : null;
+}
+
+async function upsertSupabaseStaffRoster(staffList) {
+  if (!isSupabaseConfigured() || !Array.isArray(staffList)) return false;
+  const nowIso = new Date().toISOString();
+  const body = {
+    id: STAFF_ROSTER_DOC_ID,
+    reference_number: 'SYSTEM-STAFF-ROSTER',
+    status: 'System Config',
+    submitted_at: nowIso,
+    updated_at: nowIso,
+    payload: {
+      staffMembers: staffList
+    }
+  };
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/${SUPABASE_TABLE}?on_conflict=id`, {
+    method: 'POST',
+    headers: {
+      ...getSupabaseHeaders(),
+      Prefer: 'resolution=merge-duplicates,return=representation'
+    },
+    body: JSON.stringify(body)
+  });
+  return response.ok;
 }
 
 async function upsertSupabaseApplication(application) {
@@ -1393,6 +1434,7 @@ export default function App() {
   const [newStaffPassword, setNewStaffPassword] = useState('');
   const [newStaffRole, setNewStaffRole] = useState('Credit Officer');
   const [staffMgmtBanner, setStaffMgmtBanner] = useState('');
+  const [pendingDeleteConfirm, setPendingDeleteConfirm] = useState(null);
 
   // Persist local copies
   useEffect(() => {
@@ -1445,12 +1487,21 @@ export default function App() {
     setCloudSyncStatus('syncing');
     setCloudSyncError('');
     try {
-      const remoteApps = await fetchSupabaseApplications();
+      const [remoteApps, remoteStaff] = await Promise.all([
+        fetchSupabaseApplications(),
+        fetchSupabaseStaffRoster()
+      ]);
       if (Array.isArray(remoteApps) && remoteApps.length > 0) {
         setApplications(remoteApps);
         if (!selectedAppId) {
           setSelectedAppId(remoteApps[0].id);
         }
+      }
+      if (Array.isArray(remoteStaff) && remoteStaff.length > 0) {
+        setStaffMembers(remoteStaff);
+        try {
+          localStorage.setItem('pc_staff_v1', JSON.stringify(remoteStaff));
+        } catch {}
       }
       setCloudSyncStatus('synced');
       setLastSyncedAt(new Date().toLocaleTimeString());
@@ -2193,35 +2244,48 @@ export default function App() {
   };
 
   // Add & Delete Staff handlers
-  const handleAddStaffMember = e => {
+  const handleAddStaffMember = async e => {
     e.preventDefault();
     if (!loggedInStaff || loggedInStaff.role !== 'Administrator') return;
-    if (!newStaffName.trim() || !newStaffEmail.trim() || !newStaffPassword.trim()) {
+    const cleanName = newStaffName.trim();
+    const cleanEmail = newStaffEmail.trim().toLowerCase();
+    if (!cleanName || !cleanEmail || !newStaffPassword.trim()) {
       setStaffMgmtBanner('Please enter name, email, and password for the staff member.');
+      return;
+    }
+    if (staffMembers.some(s => s.email.toLowerCase() === cleanEmail)) {
+      setStaffMgmtBanner(`A staff account with email "${cleanEmail}" already exists.`);
       return;
     }
     const created = {
       id: `st-${Date.now()}`,
-      name: newStaffName.trim(),
-      email: newStaffEmail.trim(),
+      name: cleanName,
+      email: cleanEmail,
       password: newStaffPassword,
       role: newStaffRole,
       active: true
     };
-    setStaffMembers(prev => [...prev, created]);
+    const updatedRoster = [...staffMembers, created];
+    setStaffMembers(updatedRoster);
+    try {
+      localStorage.setItem('pc_staff_v1', JSON.stringify(updatedRoster));
+    } catch {}
     setNewStaffName('');
     setNewStaffEmail('');
     setNewStaffPassword('');
-    setStaffMgmtBanner(`Added ${created.name} (${created.role}).`);
+    setStaffMgmtBanner(`Added ${created.name} (${created.role}) — Sign-in email: ${created.email}.`);
     appendAuditLog(
       `${loggedInStaff.name} (${loggedInStaff.role})`,
       'STAFF_CREATED',
       created.email,
       `Created ${created.role} account for ${created.name}.`
     );
+    try {
+      await upsertSupabaseStaffRoster(updatedRoster);
+    } catch {}
   };
 
-  const handleDeleteStaffMember = staffMember => {
+  const requestDeleteStaffMember = staffMember => {
     if (!staffMember || !loggedInStaff || loggedInStaff.role !== 'Administrator') return;
     if (staffMember.id === loggedInStaff.id) {
       setStaffMgmtBanner('You cannot delete your own currently logged-in account.');
@@ -2232,14 +2296,38 @@ export default function App() {
       setStaffMgmtBanner('At least one Administrator account must remain active.');
       return;
     }
-    setStaffMembers(prev => prev.filter(s => s.id !== staffMember.id));
-    setStaffMgmtBanner(`Removed staff account for ${staffMember.name}.`);
-    appendAuditLog(
-      `${loggedInStaff.name} (${loggedInStaff.role})`,
-      'STAFF_DELETED',
-      staffMember.email,
-      `Deleted staff account for ${staffMember.name}.`
-    );
+    setPendingDeleteConfirm({
+      type: 'staff',
+      item: staffMember,
+      title: 'Confirm Staff Account Deletion',
+      message: `Are you sure you want to permanently delete the staff account for ${staffMember.name} (${staffMember.email})? They will no longer be able to sign in to the Staff Portal.`
+    });
+  };
+
+  const confirmDeleteAction = async () => {
+    if (!pendingDeleteConfirm || !loggedInStaff) return;
+    const { type, item } = pendingDeleteConfirm;
+    setPendingDeleteConfirm(null);
+
+    if (type === 'staff') {
+      const updatedRoster = staffMembers.filter(s => s.id !== item.id);
+      setStaffMembers(updatedRoster);
+      try {
+        localStorage.setItem('pc_staff_v1', JSON.stringify(updatedRoster));
+      } catch {}
+      setStaffMgmtBanner(`Deleted staff account for ${item.name}.`);
+      appendAuditLog(
+        `${loggedInStaff.name} (${loggedInStaff.role})`,
+        'STAFF_DELETED',
+        item.email,
+        `Deleted staff account for ${item.name}.`
+      );
+      try {
+        await upsertSupabaseStaffRoster(updatedRoster);
+      } catch {}
+    } else if (type === 'application') {
+      await handleDeleteApplication(item);
+    }
   };
 
   // Gateway test handlers
@@ -2540,24 +2628,24 @@ export default function App() {
         {activePage === 'apply' && (
           <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10">
             {submittedRecord ? (
-              <div className="rounded-2xl bg-[#101010] border border-[#D4AF37]/50 p-6 sm:p-8 space-y-5">
-                <div className="flex items-center gap-3 text-emerald-400">
+              <div className="rounded-2xl bg-white text-zinc-900 border-2 border-[#D4AF37] shadow-xl p-6 sm:p-8 space-y-5">
+                <div className="flex items-center gap-3 text-emerald-600">
                   <CheckCircle2 className="w-7 h-7" />
-                  <h2 className="text-2xl font-black text-white">Application Submitted</h2>
+                  <h2 className="text-2xl font-black text-zinc-900">Application Submitted</h2>
                 </div>
-                <p className="text-sm text-zinc-300">
+                <p className="text-sm text-zinc-600">
                   Save your reference number below to track your application status at any time.
                 </p>
-                <div className="rounded-xl bg-zinc-950 border border-[#D4AF37]/40 p-4 flex flex-wrap items-center justify-between gap-4">
+                <div className="rounded-xl bg-amber-50 border border-[#D4AF37] p-4 flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <div className="text-xs text-zinc-400">Reference Number</div>
-                    <div className="text-xl font-black text-[#D4AF37]">
+                    <div className="text-xs text-zinc-500">Reference Number</div>
+                    <div className="text-xl font-black text-amber-800">
                       {submittedRecord.referenceNumber}
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-xs text-zinc-400">Requested Amount</div>
-                    <div className="text-lg font-extrabold text-white">
+                    <div className="text-xs text-zinc-500">Requested Amount</div>
+                    <div className="text-lg font-extrabold text-zinc-900">
                       {formatGHS(submittedRecord.loan.amount)}
                     </div>
                   </div>
@@ -2582,7 +2670,7 @@ export default function App() {
                         referenceNumber: submittedRecord.referenceNumber
                       })
                     }
-                    className="px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white font-bold text-xs"
+                    className="px-4 py-2.5 rounded-xl bg-zinc-900 text-white font-bold text-xs"
                   >
                     Print Application Form
                   </button>
@@ -2591,7 +2679,7 @@ export default function App() {
                       setSubmittedRecord(null);
                       setWizardStep(1);
                     }}
-                    className="px-4 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-300 font-bold text-xs"
+                    className="px-4 py-2.5 rounded-xl bg-zinc-100 border border-zinc-300 text-zinc-700 font-bold text-xs"
                   >
                     Submit Another Application
                   </button>
@@ -2600,12 +2688,12 @@ export default function App() {
             ) : (
               <form
                 onSubmit={handleSubmitApplication}
-                className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 sm:p-8 space-y-6"
+                className="rounded-2xl bg-white text-zinc-900 border-2 border-[#D4AF37]/70 shadow-2xl p-6 sm:p-8 space-y-6"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-4">
                   <div>
-                    <h1 className="text-2xl font-black text-white">Loan Application</h1>
-                    <p className="text-xs text-zinc-400 mt-1">
+                    <h1 className="text-2xl font-black text-zinc-900">Loan Application</h1>
+                    <p className="text-xs text-zinc-500 mt-1">
                       Step {wizardStep} of 5
                     </p>
                   </div>
@@ -2617,8 +2705,8 @@ export default function App() {
                           wizardStep === s
                             ? 'bg-[#D4AF37] text-black'
                             : wizardStep > s
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                            : 'bg-zinc-900 text-zinc-500'
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-400'
+                            : 'bg-zinc-100 text-zinc-500 border border-zinc-300'
                         }`}
                       >
                         {s}
@@ -2628,7 +2716,7 @@ export default function App() {
                 </div>
 
                 {formErrors.length > 0 && (
-                  <div className="rounded-xl bg-red-500/10 border border-red-500/40 p-4 text-xs text-red-200 space-y-1">
+                  <div className="rounded-xl bg-red-50 border border-red-300 p-4 text-xs text-red-700 space-y-1">
                     {formErrors.map((err, i) => (
                       <div key={i}>• {err}</div>
                     ))}
@@ -2638,27 +2726,27 @@ export default function App() {
                 {wizardStep === 1 && (
                   <div className="grid sm:grid-cols-2 gap-4 text-xs">
                     <div>
-                      <label className="block text-zinc-400 mb-1">Full Legal Name *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Full Legal Name *</label>
                       <input
                         type="text"
                         value={formPersonal.fullName}
                         onChange={e =>
                           setFormPersonal({ ...formPersonal, fullName: e.target.value })
                         }
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Date of Birth *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Date of Birth *</label>
                       <input
                         type="date"
                         value={formPersonal.dob}
                         onChange={e => setFormPersonal({ ...formPersonal, dob: e.target.value })}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Ghana Card Number *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Ghana Card Number *</label>
                       <input
                         type="text"
                         placeholder="GHA-XXXXXXXXX-X"
@@ -2666,45 +2754,45 @@ export default function App() {
                         onChange={e =>
                           setFormPersonal({ ...formPersonal, ghanaCard: e.target.value })
                         }
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Primary Phone *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Primary Phone *</label>
                       <input
                         type="tel"
                         placeholder="024XXXXXXX"
                         value={formPersonal.phone}
                         onChange={e => setFormPersonal({ ...formPersonal, phone: e.target.value })}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">WhatsApp Number</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">WhatsApp Number</label>
                       <input
                         type="tel"
                         value={formPersonal.whatsapp}
                         onChange={e =>
                           setFormPersonal({ ...formPersonal, whatsapp: e.target.value })
                         }
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Email Address *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Email Address *</label>
                       <input
                         type="email"
                         value={formPersonal.email}
                         onChange={e => setFormPersonal({ ...formPersonal, email: e.target.value })}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Region *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Region *</label>
                       <select
                         value={formPersonal.region}
                         onChange={e => setFormPersonal({ ...formPersonal, region: e.target.value })}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       >
                         {GHANA_REGIONS.map(r => (
                           <option key={r} value={r}>
@@ -2714,23 +2802,23 @@ export default function App() {
                       </select>
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">City / Town *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">City / Town *</label>
                       <input
                         type="text"
                         value={formPersonal.town}
                         onChange={e => setFormPersonal({ ...formPersonal, town: e.target.value })}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="block text-zinc-400 mb-1">Residential Address *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Residential Address *</label>
                       <input
                         type="text"
                         value={formPersonal.address}
                         onChange={e =>
                           setFormPersonal({ ...formPersonal, address: e.target.value })
                         }
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -2739,13 +2827,13 @@ export default function App() {
                 {wizardStep === 2 && (
                   <div className="grid sm:grid-cols-2 gap-4 text-xs">
                     <div>
-                      <label className="block text-zinc-400 mb-1">Employment Status</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Employment Status</label>
                       <select
                         value={formEmployment.status}
                         onChange={e =>
                           setFormEmployment({ ...formEmployment, status: e.target.value })
                         }
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       >
                         <option value="Salaried Employee">Salaried Employee</option>
                         <option value="Business owner">Business owner</option>
@@ -2753,58 +2841,58 @@ export default function App() {
                       </select>
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Employer / Business Name *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Employer / Business Name *</label>
                       <input
                         type="text"
                         value={formEmployment.employerName}
                         onChange={e =>
                           setFormEmployment({ ...formEmployment, employerName: e.target.value })
                         }
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Occupation / Role *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Occupation / Role *</label>
                       <input
                         type="text"
                         value={formEmployment.occupation}
                         onChange={e =>
                           setFormEmployment({ ...formEmployment, occupation: e.target.value })
                         }
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Net Monthly Income (GHS) *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Net Monthly Income (GHS) *</label>
                       <input
                         type="number"
                         value={formEmployment.monthlyIncome}
                         onChange={e =>
                           setFormEmployment({ ...formEmployment, monthlyIncome: e.target.value })
                         }
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Monthly Expenses (GHS)</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Monthly Expenses (GHS)</label>
                       <input
                         type="number"
                         value={formEmployment.monthlyExpenses}
                         onChange={e =>
                           setFormEmployment({ ...formEmployment, monthlyExpenses: e.target.value })
                         }
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Years in Role / Business</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Years in Role / Business</label>
                       <input
                         type="text"
                         value={formEmployment.yearsInRole}
                         onChange={e =>
                           setFormEmployment({ ...formEmployment, yearsInRole: e.target.value })
                         }
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -2813,7 +2901,7 @@ export default function App() {
                 {wizardStep === 3 && (
                   <div className="grid sm:grid-cols-2 gap-4 text-xs">
                     <div>
-                      <label className="block text-zinc-400 mb-1">Loan Product</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Loan Product</label>
                       <select
                         value={formLoan.productId}
                         onChange={e => {
@@ -2825,7 +2913,7 @@ export default function App() {
                             amount: nextProd.minAmount
                           });
                         }}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       >
                         {products.map(p => (
                           <option key={p.id} value={p.id}>
@@ -2835,31 +2923,31 @@ export default function App() {
                       </select>
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Requested Amount (GHS) *</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Requested Amount (GHS) *</label>
                       <input
                         type="number"
                         value={formLoan.amount}
                         onChange={e => setFormLoan({ ...formLoan, amount: e.target.value })}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Loan Purpose</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Loan Purpose</label>
                       <input
                         type="text"
                         value={formLoan.purpose}
                         onChange={e => setFormLoan({ ...formLoan, purpose: e.target.value })}
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-zinc-400 mb-1">Disbursement Method</label>
+                      <label className="block font-semibold text-zinc-700 mb-1">Disbursement Method</label>
                       <select
                         value={formDisbursement.method}
                         onChange={e =>
                           setFormDisbursement({ ...formDisbursement, method: e.target.value })
                         }
-                        className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                        className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                       >
                         <option value="Mobile Money">Mobile Money</option>
                         <option value="Bank Account">Bank Account</option>
@@ -2869,7 +2957,7 @@ export default function App() {
                     {formDisbursement.method === 'Mobile Money' ? (
                       <>
                         <div>
-                          <label className="block text-zinc-400 mb-1">MoMo Network</label>
+                          <label className="block font-semibold text-zinc-700 mb-1">MoMo Network</label>
                           <select
                             value={formDisbursement.momoNetwork}
                             onChange={e =>
@@ -2878,7 +2966,7 @@ export default function App() {
                                 momoNetwork: e.target.value
                               })
                             }
-                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                            className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                           >
                             <option value="MTN Mobile Money">MTN Mobile Money</option>
                             <option value="Telecel Cash">Telecel Cash</option>
@@ -2886,7 +2974,7 @@ export default function App() {
                           </select>
                         </div>
                         <div>
-                          <label className="block text-zinc-400 mb-1">MoMo Number *</label>
+                          <label className="block font-semibold text-zinc-700 mb-1">MoMo Number *</label>
                           <input
                             type="tel"
                             value={formDisbursement.momoNumber}
@@ -2896,25 +2984,25 @@ export default function App() {
                                 momoNumber: e.target.value
                               })
                             }
-                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                            className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                           />
                         </div>
                       </>
                     ) : (
                       <>
                         <div>
-                          <label className="block text-zinc-400 mb-1">Bank Name *</label>
+                          <label className="block font-semibold text-zinc-700 mb-1">Bank Name *</label>
                           <input
                             type="text"
                             value={formDisbursement.bankName}
                             onChange={e =>
                               setFormDisbursement({ ...formDisbursement, bankName: e.target.value })
                             }
-                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                            className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                           />
                         </div>
                         <div>
-                          <label className="block text-zinc-400 mb-1">Account Number *</label>
+                          <label className="block font-semibold text-zinc-700 mb-1">Account Number *</label>
                           <input
                             type="text"
                             value={formDisbursement.bankAccountNumber}
@@ -2924,7 +3012,7 @@ export default function App() {
                                 bankAccountNumber: e.target.value
                               })
                             }
-                            className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                            className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                           />
                         </div>
                       </>
@@ -2934,72 +3022,72 @@ export default function App() {
 
                 {wizardStep === 4 && (
                   <div className="space-y-4 text-xs">
-                    <div className="text-sm font-extrabold text-white">Guarantor Details</div>
+                    <div className="text-sm font-extrabold text-zinc-900">Guarantor Details</div>
                     <div className="grid sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-zinc-400 mb-1">Guarantor Full Name *</label>
+                        <label className="block font-semibold text-zinc-700 mb-1">Guarantor Full Name *</label>
                         <input
                           type="text"
                           value={formGuarantor.fullName}
                           onChange={e =>
                             setFormGuarantor({ ...formGuarantor, fullName: e.target.value })
                           }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-zinc-400 mb-1">Relationship *</label>
+                        <label className="block font-semibold text-zinc-700 mb-1">Relationship *</label>
                         <input
                           type="text"
                           value={formGuarantor.relationship}
                           onChange={e =>
                             setFormGuarantor({ ...formGuarantor, relationship: e.target.value })
                           }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-zinc-400 mb-1">Guarantor Phone *</label>
+                        <label className="block font-semibold text-zinc-700 mb-1">Guarantor Phone *</label>
                         <input
                           type="tel"
                           value={formGuarantor.phone}
                           onChange={e =>
                             setFormGuarantor({ ...formGuarantor, phone: e.target.value })
                           }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-zinc-400 mb-1">Guarantor Ghana Card *</label>
+                        <label className="block font-semibold text-zinc-700 mb-1">Guarantor Ghana Card *</label>
                         <input
                           type="text"
                           value={formGuarantor.ghanaCard}
                           onChange={e =>
                             setFormGuarantor({ ...formGuarantor, ghanaCard: e.target.value })
                           }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-zinc-400 mb-1">Occupation</label>
+                        <label className="block font-semibold text-zinc-700 mb-1">Occupation</label>
                         <input
                           type="text"
                           value={formGuarantor.occupation}
                           onChange={e =>
                             setFormGuarantor({ ...formGuarantor, occupation: e.target.value })
                           }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="block text-zinc-400 mb-1">Address</label>
+                        <label className="block font-semibold text-zinc-700 mb-1">Address</label>
                         <input
                           type="text"
                           value={formGuarantor.address}
                           onChange={e =>
                             setFormGuarantor({ ...formGuarantor, address: e.target.value })
                           }
-                          className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
+                          className="w-full rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                         />
                       </div>
                     </div>
@@ -3007,7 +3095,7 @@ export default function App() {
                 )}
 
                 {wizardStep === 5 && (
-                  <div className="space-y-4 text-xs text-zinc-300">
+                  <div className="space-y-4 text-xs text-zinc-700">
                     <label className="flex items-start gap-2.5 cursor-pointer">
                       <input
                         type="checkbox"
@@ -3055,7 +3143,7 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="flex items-center justify-between pt-4 border-t border-zinc-800">
+                <div className="flex items-center justify-between pt-4 border-t border-zinc-200">
                   {wizardStep > 1 ? (
                     <button
                       type="button"
@@ -3063,7 +3151,7 @@ export default function App() {
                         setFormErrors([]);
                         setWizardStep(s => s - 1);
                       }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold"
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 border border-zinc-300 text-zinc-800 text-xs font-bold"
                     >
                       <ArrowLeft className="w-4 h-4" />
                       Back
@@ -3080,7 +3168,7 @@ export default function App() {
                           setWizardStep(s => s + 1);
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#D4AF37] text-black text-xs font-extrabold"
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-black text-xs font-extrabold"
                     >
                       Continue
                       <ArrowRight className="w-4 h-4" />
@@ -3089,7 +3177,7 @@ export default function App() {
                     <button
                       type="submit"
                       disabled={isSubmittingApp}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D4AF37] text-black text-xs font-extrabold disabled:opacity-50"
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-black text-xs font-extrabold disabled:opacity-50"
                     >
                       {isSubmittingApp ? 'Submitting...' : 'Submit Application'}
                     </button>
@@ -3103,9 +3191,9 @@ export default function App() {
         {/* TRACK LOAN PAGE */}
         {activePage === 'track' && (
           <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10 space-y-6">
-            <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
-              <h1 className="text-2xl font-black text-white">Track Your Loan Application</h1>
-              <p className="text-xs text-zinc-400">
+            <div className="rounded-2xl bg-white text-zinc-900 border-2 border-[#D4AF37]/70 shadow-xl p-6 space-y-4">
+              <h1 className="text-2xl font-black text-zinc-900">Track Your Loan Application</h1>
+              <p className="text-xs text-zinc-600">
                 Enter your reference number (e.g. PC-GH-2026-104905), Ghana Card, or phone number.
               </p>
               <form onSubmit={handleTrackSearch} className="flex gap-2">
@@ -3114,11 +3202,11 @@ export default function App() {
                   value={trackQuery}
                   onChange={e => setTrackQuery(e.target.value)}
                   placeholder="PC-GH-2026-XXXXXX or GHA-..."
-                  className="flex-1 rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-sm text-white"
+                  className="flex-1 rounded-xl bg-white border border-zinc-300 px-3.5 py-2.5 text-sm text-zinc-900 focus:border-[#D4AF37] focus:outline-none"
                 />
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#D4AF37] text-black text-xs font-extrabold"
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C158] text-black text-xs font-extrabold"
                 >
                   <Search className="w-4 h-4" />
                   Track
@@ -3127,50 +3215,46 @@ export default function App() {
             </div>
 
             {trackSearched && !trackResult && (
-              <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 text-xs text-zinc-400">
+              <div className="rounded-2xl bg-white text-zinc-700 border border-zinc-300 p-6 text-xs">
                 No matching application found for "{trackQuery}".
               </div>
             )}
 
             {trackResult && (
-              <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
+              <div className="rounded-2xl bg-white text-zinc-900 border-2 border-[#D4AF37]/70 shadow-xl p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs text-zinc-400">Reference Number</div>
-                    <div className="text-lg font-black text-[#D4AF37]">
+                    <div className="text-xs text-zinc-500">Reference Number</div>
+                    <div className="text-lg font-black text-amber-800">
                       {trackResult.referenceNumber}
                     </div>
                   </div>
-                  <span
-                    className={`px-3 py-1 rounded-full text-xs font-extrabold ${getStatusBadgeClass(
-                      trackResult.status
-                    )}`}
-                  >
+                  <span className="px-3 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
                     {trackResult.status}
                   </span>
                 </div>
-                <div className="grid sm:grid-cols-3 gap-3 text-xs bg-zinc-950 border border-zinc-800 rounded-xl p-4">
+                <div className="grid sm:grid-cols-3 gap-3 text-xs bg-zinc-50 border border-zinc-200 rounded-xl p-4">
                   <div>
-                    <div className="text-zinc-400">Applicant</div>
-                    <div className="font-bold text-white mt-0.5">
+                    <div className="text-zinc-500">Applicant</div>
+                    <div className="font-bold text-zinc-900 mt-0.5">
                       {trackResult.personal?.fullName}
                     </div>
                   </div>
                   <div>
-                    <div className="text-zinc-400">Loan Facility</div>
-                    <div className="font-bold text-white mt-0.5">
+                    <div className="text-zinc-500">Loan Facility</div>
+                    <div className="font-bold text-zinc-900 mt-0.5">
                       {trackResult.loan?.productName}
                     </div>
                   </div>
                   <div>
-                    <div className="text-zinc-400">Requested Amount</div>
-                    <div className="font-bold text-white mt-0.5">
+                    <div className="text-zinc-500">Requested Amount</div>
+                    <div className="font-bold text-zinc-900 mt-0.5">
                       {formatGHS(trackResult.loan?.amount)}
                     </div>
                   </div>
                 </div>
-                <div className="text-xs text-zinc-300 bg-zinc-950 border border-zinc-800/80 rounded-xl p-4">
-                  <strong className="text-[#D4AF37]">Update Note:</strong> {trackResult.publicNote}
+                <div className="text-xs text-zinc-700 bg-amber-50 border border-amber-200 rounded-xl p-4">
+                  <strong className="text-amber-900">Update Note:</strong> {trackResult.publicNote}
                 </div>
               </div>
             )}
@@ -3438,7 +3522,14 @@ export default function App() {
 
                               {loggedInStaff.role === 'Administrator' && (
                                 <button
-                                  onClick={() => handleDeleteApplication(selectedApplication)}
+                                  onClick={() =>
+                                    setPendingDeleteConfirm({
+                                      type: 'application',
+                                      item: selectedApplication,
+                                      title: 'Confirm Application Deletion',
+                                      message: `Are you sure you want to delete application ${selectedApplication.referenceNumber} (${selectedApplication.personal?.fullName})?`
+                                    })
+                                  }
                                   className="px-3 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-300 text-xs font-bold"
                                 >
                                   Delete
@@ -3714,7 +3805,7 @@ export default function App() {
                             </div>
                             {loggedInStaff.role === 'Administrator' && (
                               <button
-                                onClick={() => handleDeleteStaffMember(st)}
+                                onClick={() => requestDeleteStaffMember(st)}
                                 className="px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-300 text-xs font-bold shrink-0"
                               >
                                 Delete
@@ -3730,21 +3821,33 @@ export default function App() {
                         onSubmit={handleAddStaffMember}
                         className="lg:col-span-7 rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4 text-xs"
                       >
-                        <h2 className="text-base font-black text-white">Add New Staff Account</h2>
+                        <div>
+                          <h2 className="text-base font-black text-white">Add New Staff Account</h2>
+                          <p className="text-zinc-400 mt-1 leading-relaxed">
+                            Use the staff member&apos;s own active email address (for example{' '}
+                            <span className="text-[#F5D77F] font-semibold">
+                              firstname.lastname@powercapital.com.gh
+                            </span>{' '}
+                            or their personal Gmail address) — they will enter this exact email and
+                            password on the Staff Portal Sign In screen.
+                          </p>
+                        </div>
                         <div className="grid sm:grid-cols-2 gap-4">
                           <div>
                             <label className="block text-zinc-400 mb-1">Full Name</label>
                             <input
                               type="text"
+                              placeholder="e.g. Ama Boateng"
                               value={newStaffName}
                               onChange={e => setNewStaffName(e.target.value)}
                               className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
                             />
                           </div>
                           <div>
-                            <label className="block text-zinc-400 mb-1">Email</label>
+                            <label className="block text-zinc-400 mb-1">Staff Sign-In Email</label>
                             <input
                               type="email"
+                              placeholder="e.g. ama.boateng@powercapital.com.gh"
                               value={newStaffEmail}
                               onChange={e => setNewStaffEmail(e.target.value)}
                               className="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 text-white"
@@ -4041,8 +4144,8 @@ export default function App() {
 
                 {/* TAB 4: AUDIT LOGS */}
                 {staffTab === 'audit' && (
-                  <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-3">
-                    <h2 className="text-base font-black text-white">Portal Audit Trail</h2>
+                  <div className="rounded-2xl bg-[#101010] border border-zinc-800 p-6 space-y-4">
+                    <h2 className="text-base font-black text-white">System &amp; Staff Audit Logs</h2>
                     <div className="space-y-2 max-h-[500px] overflow-y-auto text-xs">
                       {auditLogs.map(log => (
                         <div
@@ -4051,10 +4154,10 @@ export default function App() {
                         >
                           <div>
                             <span className="font-bold text-[#D4AF37]">{log.action}</span>{' '}
-                            <span className="text-white font-semibold">({log.target})</span>
-                            <div className="text-zinc-400 mt-0.5">{log.details}</div>
+                            <span className="text-zinc-400">({log.target})</span>
+                            <div className="text-zinc-200 mt-0.5">{log.details}</div>
                           </div>
-                          <div className="text-right text-[11px] text-zinc-500">
+                          <div className="text-right text-[11px] text-zinc-400">
                             <div>{log.actor}</div>
                             <div>{formatSubmissionDate(log.timestamp)}</div>
                           </div>
@@ -4068,6 +4171,39 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* Custom Confirmation Modal */}
+      {pendingDeleteConfirm && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-md w-full rounded-2xl bg-zinc-950 border border-[#D4AF37]/60 p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center gap-2.5 text-amber-400">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h3 className="text-base font-black text-white">
+                {pendingDeleteConfirm.title}
+              </h3>
+            </div>
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              {pendingDeleteConfirm.message}
+            </p>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteConfirm(null)}
+                className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteAction}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-extrabold text-white"
+              >
+                Yes, Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Footer */}
       <footer className="border-t border-zinc-800/90 bg-[#050505] py-6 px-4 sm:px-6 text-xs text-zinc-400">
