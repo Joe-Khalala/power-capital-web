@@ -1,38 +1,148 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import {
-  Shield,
-  CheckCircle2,
-  Clock,
-  Phone,
-  Mail,
-  MessageSquare,
-  FileText,
-  ArrowRight,
-  ArrowLeft,
-  Search,
-  Lock,
-  LogOut,
-  LayoutDashboard,
-  Users,
-  Briefcase,
-  Settings,
-  History,
-  AlertTriangle,
-  Eye,
-  EyeOff,
-  Calculator,
-  Building2,
-  Award,
-  Sparkles,
-  Check,
-  RefreshCw,
-  Send,
-  ChevronRight,
-  Download,
-  Printer,
-  Cloud,
-  CloudOff
-} from 'lucide-react';
+
+const {
+  useState: useAppState,
+  useEffect: useAppEffect,
+  useMemo: useAppMemo,
+  useCallback: useAppCallback
+} = React;
+
+function makeIcon(paths, viewBox = '0 0 24 24') {
+  return function IconComponent({ className = 'w-4 h-4' }) {
+    return (
+      <svg
+        viewBox={viewBox}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={className}
+        aria-hidden="true"
+      >
+        {paths}
+      </svg>
+    );
+  };
+}
+
+const CheckCircle2 = makeIcon([
+  <circle key="c" cx="12" cy="12" r="10" />,
+  <path key="p" d="m9 12 2 2 4-4" />
+]);
+const Phone = makeIcon([
+  <path
+    key="ph"
+    d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"
+  />
+]);
+const Mail = makeIcon([
+  <rect key="r" width="20" height="16" x="2" y="4" rx="2" />,
+  <path key="p" d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+]);
+const MessageSquare = makeIcon([
+  <path key="m" d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+]);
+const ArrowRight = makeIcon([
+  <path key="l" d="M5 12h14" />,
+  <path key="a" d="m12 5 7 7-7 7" />
+]);
+const ArrowLeft = makeIcon([
+  <path key="l" d="M19 12H5" />,
+  <path key="a" d="m12 19-7-7 7-7" />
+]);
+const Search = makeIcon([
+  <circle key="c" cx="11" cy="11" r="8" />,
+  <path key="l" d="m21 21-4.3-4.3" />
+]);
+const Lock = makeIcon([
+  <rect key="r" width="18" height="11" x="3" y="11" rx="2" ry="2" />,
+  <path key="p" d="M7 11V7a5 5 0 0 1 10 0v4" />
+]);
+const LogOut = makeIcon([
+  <path key="p1" d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />,
+  <polyline key="p2" points="16 17 21 12 16 7" />,
+  <line key="p3" x1="21" x2="9" y1="12" y2="12" />
+]);
+const Users = makeIcon([
+  <path key="p1" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />,
+  <circle key="c1" cx="9" cy="7" r="4" />,
+  <path key="p2" d="M22 21v-2a4 4 0 0 0-3-3.87" />,
+  <path key="p3" d="M16 3.13a4 4 0 0 1 0 7.75" />
+]);
+const Briefcase = makeIcon([
+  <rect key="r" width="20" height="14" x="2" y="7" rx="2" ry="2" />,
+  <path key="p" d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
+]);
+const Settings = makeIcon([
+  <circle key="c" cx="12" cy="12" r="3" />,
+  <path
+    key="p"
+    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
+  />
+]);
+const History = makeIcon([
+  <path key="p1" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />,
+  <path key="p2" d="M3 3v5h5" />,
+  <path key="p3" d="M12 7v5l4 2" />
+]);
+const AlertTriangle = makeIcon([
+  <path key="p1" d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />,
+  <path key="p2" d="M12 9v4" />,
+  <path key="p3" d="M12 17h.01" />
+]);
+const Eye = makeIcon([
+  <path key="p1" d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />,
+  <circle key="c" cx="12" cy="12" r="3" />
+]);
+const EyeOff = makeIcon([
+  <path key="p1" d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />,
+  <path key="p2" d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />,
+  <path key="p3" d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />,
+  <line key="l" x1="2" x2="22" y1="2" y2="22" />
+]);
+const Calculator = makeIcon([
+  <rect key="r" width="16" height="20" x="4" y="2" rx="2" />,
+  <line key="l1" x1="8" x2="16" y1="6" y2="6" />,
+  <line key="l2" x1="16" x2="16" y1="14" y2="18" />,
+  <path key="p" d="M16 10h.01" />,
+  <path key="p2" d="M12 10h.01" />,
+  <path key="p3" d="M8 10h.01" />,
+  <path key="p4" d="M12 14h.01" />,
+  <path key="p5" d="M8 14h.01" />,
+  <path key="p6" d="M12 18h.01" />,
+  <path key="p7" d="M8 18h.01" />
+]);
+const Award = makeIcon([
+  <circle key="c" cx="12" cy="8" r="6" />,
+  <path key="p1" d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11" />
+]);
+const Sparkles = makeIcon([
+  <path
+    key="p1"
+    d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"
+  />
+]);
+const Check = makeIcon([<polyline key="p" points="20 6 9 17 4 12" />]);
+const RefreshCw = makeIcon([
+  <path key="p1" d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />,
+  <path key="p2" d="M21 3v5h-5" />,
+  <path key="p3" d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />,
+  <path key="p4" d="M8 16H3v5" />
+]);
+const Send = makeIcon([
+  <path key="p1" d="m22 2-7 20-4-9-9-4Z" />,
+  <path key="p2" d="M22 2 11 13" />
+]);
+const ChevronRight = makeIcon([<path key="p" d="m9 18 6-6-6-6" />]);
+const Download = makeIcon([
+  <path key="p1" d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />,
+  <polyline key="p2" points="7 10 12 15 17 10" />,
+  <line key="p3" x1="12" x2="12" y1="15" y2="3" />
+]);
+const Cloud = makeIcon([
+  <path key="p" d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+]);
 
 // ============================================================================
 // 0. SUPABASE SHARED CLOUD DATABASE CONFIGURATION (CROSS-DEVICE SYNC)
@@ -516,11 +626,26 @@ function formatGhanaPhoneForMessaging(rawPhone = '') {
   return digits;
 }
 
+function getStatusBadgeClass(status = '') {
+  switch (status) {
+    case 'Approved':
+    case 'Disbursed':
+    case 'Completed':
+      return 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+    case 'Rejected':
+      return 'bg-red-500/15 text-red-300 border border-red-500/30';
+    case 'Additional Information Required':
+      return 'bg-orange-500/15 text-orange-300 border border-orange-500/30';
+    default:
+      return 'bg-[#D4AF37]/15 text-[#F5D77F] border border-[#D4AF37]/30';
+  }
+}
+
 function getStatusNextSteps(status, infoMessage = '') {
   const customInfo = infoMessage ? ` Note: ${infoMessage}.` : '';
   switch (status) {
     case 'Application Received':
-      return 'Your application is queued for initial intake and completeness verification.';
+      return 'Your application is queued for initial intake and completeness verification. Please note that your loan application is subject to 5 working days before disbursement.';
     case 'Under Review':
       return 'Our credit assessment team is currently reviewing your application and supporting details.';
     case 'Additional Information Required':
@@ -603,7 +728,7 @@ async function dispatchAutomaticSms({
 }) {
   const cleanUrl = normalizeSmsGatewayUrl(endpointUrl);
   if (!cleanUrl) {
-    throw new Error('Automatic SMS Gateway URL is not configured in System & Email Config.');
+    throw new Error('Automatic SMS Gateway URL is not configured in System & Gateway Config.');
   }
   const intlDigits = formatGhanaPhoneForMessaging(to);
   if (!intlDigits) {
@@ -677,7 +802,7 @@ async function dispatchAutomaticWhatsApp({
 }) {
   const cleanUrl = normalizeWhatsAppGatewayUrl(endpointUrl);
   if (!cleanUrl) {
-    throw new Error('Automatic WhatsApp Gateway URL is not configured in System & Email Config.');
+    throw new Error('Automatic WhatsApp Gateway URL is not configured in System & Gateway Config.');
   }
   const intlDigits = formatGhanaPhoneForMessaging(to);
   if (!intlDigits) {
@@ -947,23 +1072,6 @@ function buildHardcopyFormHtml({ personal, products, referenceNumber = '' }) {
 </html>`;
 }
 
-function downloadHardcopyFormFile({ personal, products, referenceNumber = '' }) {
-  const htmlContent = buildHardcopyFormHtml({ personal, products, referenceNumber });
-  const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  const safeRef = (referenceNumber || personal?.fullName || 'Hardcopy-Form')
-    .toString()
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]+/g, '-');
-  link.href = url;
-  link.download = `Power-Capital-Loan-Form-${safeRef}.html`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 function openPrintableHardcopyForm({ personal, products, referenceNumber = '' }) {
   const htmlContent = buildHardcopyFormHtml({ personal, products, referenceNumber });
   const printWindow = window.open('', '_blank', 'width=900,height=700');
@@ -979,21 +1087,757 @@ function openPrintableHardcopyForm({ personal, products, referenceNumber = '' })
   }, 250);
 }
 
-function getStatusBadgeClass(status) {
-  switch (status) {
-    case 'Approved':
-    case 'Disbursed':
-    case 'Completed':
-      return 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
-    case 'Rejected':
-      return 'bg-red-500/15 text-red-300 border border-red-500/30';
-    case 'Additional Information Required':
-      return 'bg-orange-500/15 text-orange-300 border border-orange-500/30';
-    case 'Awaiting Agreement':
-    case 'Awaiting Disbursement':
-      return 'bg-blue-500/15 text-blue-300 border border-blue-500/30';
-    default:
-      return 'bg-amber-500/15 text-amber-300 border border-amber-500/30';
+let pdfLibLoaderPromise = null;
+
+function loadPdfLibLibrary() {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('PDF generation requires a browser environment.'));
+  }
+  if (window.PDFLib) {
+    return Promise.resolve(window.PDFLib);
+  }
+  if (pdfLibLoaderPromise) {
+    return pdfLibLoaderPromise;
+  }
+  pdfLibLoaderPromise = new Promise((resolve, reject) => {
+    const existingScript = document.querySelector('script[data-pdflib="true"]');
+    if (existingScript) {
+      existingScript.addEventListener('load', () => resolve(window.PDFLib));
+      existingScript.addEventListener('error', () =>
+        reject(new Error('Failed to load PDF library.'))
+      );
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js';
+    script.async = true;
+    script.setAttribute('data-pdflib', 'true');
+    script.onload = () => {
+      if (window.PDFLib) {
+        resolve(window.PDFLib);
+      } else {
+        reject(new Error('PDFLib unavailable after script load.'));
+      }
+    };
+    script.onerror = () => {
+      pdfLibLoaderPromise = null;
+      reject(new Error('Unable to load pdf-lib from CDN.'));
+    };
+    document.head.appendChild(script);
+  });
+  return pdfLibLoaderPromise;
+}
+
+async function generateEditableHardcopyPdfBlob({ personal, products, referenceNumber = '' }) {
+  const PDFLib = await loadPdfLibLibrary();
+  const { PDFDocument, StandardFonts, rgb } = PDFLib;
+
+  const pdfDoc = await PDFDocument.create();
+  const form = pdfDoc.getForm();
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fontItalic = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
+
+  // Colors
+  const cBlack = rgb(0.04, 0.04, 0.04);
+  const cGold = rgb(0.83, 0.69, 0.22);
+  const cGoldLight = rgb(0.96, 0.84, 0.5);
+  const cCream = rgb(1, 0.99, 0.95);
+  const cGrayBg = rgb(0.95, 0.96, 0.97);
+  const cBorder = rgb(0.75, 0.78, 0.82);
+  const cTextDark = rgb(0.08, 0.1, 0.14);
+  const cTextMuted = rgb(0.32, 0.35, 0.4);
+  const cWhite = rgb(1, 1, 1);
+
+  // A4 Portrait: 595.28 x 841.89 pts
+  const pageWidth = 595.28;
+  const pageHeight = 841.89;
+  const margin = 32;
+  const contentWidth = pageWidth - margin * 2;
+
+  const page1 = pdfDoc.addPage([pageWidth, pageHeight]);
+  const generatedDate = new Date().toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
+
+  // Outer border on Page 1
+  page1.drawRectangle({
+    x: margin - 6,
+    y: margin - 6,
+    width: contentWidth + 12,
+    height: pageHeight - (margin - 6) * 2,
+    borderColor: cTextDark,
+    borderWidth: 1.2
+  });
+
+  // Header Banner
+  const headerH = 56;
+  const headerY = pageHeight - margin - headerH;
+  page1.drawRectangle({
+    x: margin,
+    y: headerY,
+    width: contentWidth,
+    height: headerH,
+    color: cBlack,
+    borderColor: cGold,
+    borderWidth: 1.5
+  });
+
+  page1.drawText('POWER CAPITAL', {
+    x: margin + 14,
+    y: headerY + 32,
+    size: 16,
+    font: fontBold,
+    color: cGold
+  });
+  page1.drawText('Building Wealth with Trust — Editable Loan Application Form', {
+    x: margin + 14,
+    y: headerY + 15,
+    size: 8.5,
+    font: fontItalic,
+    color: cGoldLight
+  });
+
+  page1.drawText(`Date: ${generatedDate}`, {
+    x: pageWidth - margin - 165,
+    y: headerY + 37,
+    size: 8,
+    font: fontRegular,
+    color: cWhite
+  });
+  page1.drawText('Tel: 0200842320 | WhatsApp: 0598509033', {
+    x: pageWidth - margin - 165,
+    y: headerY + 24,
+    size: 8,
+    font: fontRegular,
+    color: cWhite
+  });
+  page1.drawText('Email: powercapitalloans@gmail.com', {
+    x: pageWidth - margin - 165,
+    y: headerY + 11,
+    size: 8,
+    font: fontRegular,
+    color: cGoldLight
+  });
+
+  // Reference & Terms Strip
+  let cursorY = headerY - 28;
+  page1.drawRectangle({
+    x: margin,
+    y: cursorY,
+    width: contentWidth,
+    height: 22,
+    color: cCream,
+    borderColor: cGold,
+    borderWidth: 1
+  });
+  page1.drawText(
+    `Application Ref: ${referenceNumber || 'To Be Assigned'}   |   Standard Terms: 3 Months Tenor • 5% Monthly Rate • 1% Processing Fee`,
+    {
+      x: margin + 10,
+      y: cursorY + 7.5,
+      size: 8.2,
+      font: fontBold,
+      color: cTextDark
+    }
+  );
+
+  // Helper to draw section header
+  const drawSectionHeader = (page, y, title) => {
+    const barH = 18;
+    page.drawRectangle({
+      x: margin,
+      y: y - barH,
+      width: contentWidth,
+      height: barH,
+      color: cGrayBg
+    });
+    page.drawRectangle({
+      x: margin,
+      y: y - barH,
+      width: 3.5,
+      height: barH,
+      color: cGold
+    });
+    page.drawText(title, {
+      x: margin + 10,
+      y: y - 12.5,
+      size: 8.5,
+      font: fontBold,
+      color: cTextDark
+    });
+    return y - barH - 8;
+  };
+
+  // Helper to add editable text field with label
+  const addEditableField = (
+    page,
+    { fieldName, label, x, y, width, initialValue = '', multiline = false, height = 19 }
+  ) => {
+    page.drawText(label, {
+      x,
+      y: y + height + 2.5,
+      size: 7.5,
+      font: fontBold,
+      color: cTextMuted
+    });
+    const textField = form.createTextField(fieldName);
+    if (initialValue) {
+      textField.setText(String(initialValue));
+    }
+    if (multiline) {
+      textField.enableMultiline();
+    }
+    textField.addToPage(page, {
+      x,
+      y,
+      width,
+      height,
+      textColor: cTextDark,
+      backgroundColor: cWhite,
+      borderColor: cBorder,
+      borderWidth: 0.8,
+      font: fontRegular
+    });
+    textField.setFontSize(8.5);
+  };
+
+  // Section A: Approved Loan Categories Table
+  cursorY -= 8;
+  cursorY = drawSectionHeader(page1, cursorY, 'SECTION A: APPROVED LOAN CATEGORIES & TERMS');
+
+  const colWidths = [130, 145, 85, 85, contentWidth - 445];
+  const rowH = 16;
+  const headers = ['Loan Facility', 'Amount Range', 'Tenor', 'Monthly Rate', 'Proc. Fee'];
+
+  page1.drawRectangle({
+    x: margin,
+    y: cursorY - rowH,
+    width: contentWidth,
+    height: rowH,
+    color: cGrayBg,
+    borderColor: cBorder,
+    borderWidth: 0.6
+  });
+  let colX = margin;
+  headers.forEach((h, i) => {
+    page1.drawText(h, {
+      x: colX + 5,
+      y: cursorY - 11.5,
+      size: 7.5,
+      font: fontBold,
+      color: cTextDark
+    });
+    colX += colWidths[i];
+  });
+  cursorY -= rowH;
+
+  (products || []).slice(0, 5).forEach(p => {
+    page1.drawRectangle({
+      x: margin,
+      y: cursorY - rowH,
+      width: contentWidth,
+      height: rowH,
+      color: cWhite,
+      borderColor: cBorder,
+      borderWidth: 0.5
+    });
+    const cells = [
+      String(p.name || ''),
+      `GHS ${Number(p.minAmount || 0).toLocaleString()} - GHS ${Number(p.maxAmount || 0).toLocaleString()}`,
+      `${p.minMonths}-${p.maxMonths} Months`,
+      `${p.monthlyRate}% / mo`,
+      `${p.processingFeePercent}%`
+    ];
+    let cx = margin;
+    cells.forEach((cell, i) => {
+      page1.drawText(cell, {
+        x: cx + 5,
+        y: cursorY - 11.5,
+        size: 7.3,
+        font: i === 0 ? fontBold : fontRegular,
+        color: cTextDark
+      });
+      cx += colWidths[i];
+    });
+    cursorY -= rowH;
+  });
+
+  // Section B: Applicant Personal Information
+  cursorY -= 10;
+  cursorY = drawSectionHeader(page1, cursorY, 'SECTION B: APPLICANT PERSONAL INFORMATION (EDITABLE)');
+
+  const halfW = (contentWidth - 14) / 2;
+  const col1X = margin;
+  const col2X = margin + halfW + 14;
+  const fieldStepY = 33;
+
+  cursorY -= 24;
+  addEditableField(page1, {
+    fieldName: 'personal_fullName',
+    label: 'Full Legal Name *',
+    x: col1X,
+    y: cursorY,
+    width: halfW,
+    initialValue: personal?.fullName || ''
+  });
+  addEditableField(page1, {
+    fieldName: 'personal_gender',
+    label: 'Gender (Male / Female)',
+    x: col2X,
+    y: cursorY,
+    width: halfW,
+    initialValue: ''
+  });
+
+  cursorY -= fieldStepY;
+  addEditableField(page1, {
+    fieldName: 'personal_dob',
+    label: 'Date of Birth (DD/MM/YYYY) *',
+    x: col1X,
+    y: cursorY,
+    width: halfW,
+    initialValue: ''
+  });
+  addEditableField(page1, {
+    fieldName: 'personal_maritalStatus',
+    label: 'Marital Status',
+    x: col2X,
+    y: cursorY,
+    width: halfW,
+    initialValue: ''
+  });
+
+  cursorY -= fieldStepY;
+  addEditableField(page1, {
+    fieldName: 'personal_ghanaCard',
+    label: 'Ghana Card Number *',
+    x: col1X,
+    y: cursorY,
+    width: halfW,
+    initialValue: personal?.ghanaCard || ''
+  });
+  addEditableField(page1, {
+    fieldName: 'personal_phone',
+    label: 'Primary Phone / WhatsApp Number *',
+    x: col2X,
+    y: cursorY,
+    width: halfW,
+    initialValue: personal?.phone || ''
+  });
+
+  cursorY -= fieldStepY;
+  addEditableField(page1, {
+    fieldName: 'personal_email',
+    label: 'Email Address *',
+    x: col1X,
+    y: cursorY,
+    width: halfW,
+    initialValue: personal?.email || ''
+  });
+  addEditableField(page1, {
+    fieldName: 'personal_region',
+    label: 'Region *',
+    x: col2X,
+    y: cursorY,
+    width: halfW,
+    initialValue: ''
+  });
+
+  cursorY -= fieldStepY;
+  addEditableField(page1, {
+    fieldName: 'personal_town',
+    label: 'City / Town *',
+    x: col1X,
+    y: cursorY,
+    width: halfW,
+    initialValue: ''
+  });
+  addEditableField(page1, {
+    fieldName: 'personal_address',
+    label: 'Residential Address / GPS *',
+    x: col2X,
+    y: cursorY,
+    width: halfW,
+    initialValue: ''
+  });
+
+  // Section C: Employment & Income Details
+  cursorY -= 14;
+  cursorY = drawSectionHeader(page1, cursorY, 'SECTION C: EMPLOYMENT & INCOME DETAILS (EDITABLE)');
+
+  cursorY -= 24;
+  addEditableField(page1, {
+    fieldName: 'emp_status',
+    label: 'Employment Status (Salaried / Business Owner / Trader)',
+    x: col1X,
+    y: cursorY,
+    width: halfW
+  });
+  addEditableField(page1, {
+    fieldName: 'emp_employerName',
+    label: 'Employer / Business Name *',
+    x: col2X,
+    y: cursorY,
+    width: halfW
+  });
+
+  cursorY -= fieldStepY;
+  addEditableField(page1, {
+    fieldName: 'emp_occupation',
+    label: 'Occupation / Role *',
+    x: col1X,
+    y: cursorY,
+    width: halfW
+  });
+  addEditableField(page1, {
+    fieldName: 'emp_yearsInRole',
+    label: 'Years in Role / Business',
+    x: col2X,
+    y: cursorY,
+    width: halfW
+  });
+
+  cursorY -= fieldStepY;
+  addEditableField(page1, {
+    fieldName: 'emp_monthlyIncome',
+    label: 'Net Monthly Income (GHS) *',
+    x: col1X,
+    y: cursorY,
+    width: halfW
+  });
+  addEditableField(page1, {
+    fieldName: 'emp_monthlyExpenses',
+    label: 'Estimated Monthly Expenses (GHS)',
+    x: col2X,
+    y: cursorY,
+    width: halfW
+  });
+
+  // Footer Page 1
+  page1.drawText('POWER CAPITAL — Building Wealth with Trust   |   Page 1 of 2 (Editable PDF Form)', {
+    x: margin,
+    y: margin + 2,
+    size: 7.5,
+    font: fontRegular,
+    color: cTextMuted
+  });
+
+  // ==================== PAGE 2 ====================
+  const page2 = pdfDoc.addPage([pageWidth, pageHeight]);
+  page2.drawRectangle({
+    x: margin - 6,
+    y: margin - 6,
+    width: contentWidth + 12,
+    height: pageHeight - (margin - 6) * 2,
+    borderColor: cTextDark,
+    borderWidth: 1.2
+  });
+
+  let p2Y = pageHeight - margin;
+  page2.drawText('POWER CAPITAL — Loan Application Form (Continued)', {
+    x: margin,
+    y: p2Y - 12,
+    size: 10,
+    font: fontBold,
+    color: cTextDark
+  });
+  page2.drawText(`Ref: ${referenceNumber || 'To Be Assigned'}`, {
+    x: pageWidth - margin - 140,
+    y: p2Y - 12,
+    size: 8.5,
+    font: fontBold,
+    color: cTextMuted
+  });
+
+  // Section D: Requested Loan & Disbursement Details
+  p2Y -= 24;
+  p2Y = drawSectionHeader(
+    page2,
+    p2Y,
+    'SECTION D: REQUESTED LOAN & DISBURSEMENT DETAILS (EDITABLE)'
+  );
+
+  p2Y -= 24;
+  addEditableField(page2, {
+    fieldName: 'loan_productName',
+    label: 'Selected Loan Facility (Personal / Business / Emergency / Salary / SME) *',
+    x: col1X,
+    y: p2Y,
+    width: halfW
+  });
+  addEditableField(page2, {
+    fieldName: 'loan_amount',
+    label: 'Requested Loan Amount (GHS) *',
+    x: col2X,
+    y: p2Y,
+    width: halfW
+  });
+
+  p2Y -= fieldStepY;
+  addEditableField(page2, {
+    fieldName: 'loan_repaymentPeriod',
+    label: 'Repayment Period (Months)',
+    x: col1X,
+    y: p2Y,
+    width: halfW,
+    initialValue: '3 Months'
+  });
+  addEditableField(page2, {
+    fieldName: 'loan_purpose',
+    label: 'Purpose of Loan *',
+    x: col2X,
+    y: p2Y,
+    width: halfW
+  });
+
+  p2Y -= fieldStepY;
+  addEditableField(page2, {
+    fieldName: 'disb_method',
+    label: 'Disbursement Method (Mobile Money or Bank Account) *',
+    x: col1X,
+    y: p2Y,
+    width: halfW
+  });
+  addEditableField(page2, {
+    fieldName: 'disb_providerOrBank',
+    label: 'MoMo Network (MTN/Telecel/AT) or Bank Name *',
+    x: col2X,
+    y: p2Y,
+    width: halfW
+  });
+
+  p2Y -= fieldStepY;
+  addEditableField(page2, {
+    fieldName: 'disb_accountNumber',
+    label: 'MoMo Number or Bank Account Number *',
+    x: col1X,
+    y: p2Y,
+    width: halfW
+  });
+  addEditableField(page2, {
+    fieldName: 'disb_accountName',
+    label: 'Registered Account / Wallet Name *',
+    x: col2X,
+    y: p2Y,
+    width: halfW
+  });
+
+  // Section E: Guarantor Details & Undertaking
+  p2Y -= 14;
+  p2Y = drawSectionHeader(page2, p2Y, 'SECTION E: GUARANTOR DETAILS & UNDERTAKING (EDITABLE)');
+
+  p2Y -= 24;
+  addEditableField(page2, {
+    fieldName: 'guar_fullName',
+    label: 'Guarantor Full Legal Name *',
+    x: col1X,
+    y: p2Y,
+    width: halfW
+  });
+  addEditableField(page2, {
+    fieldName: 'guar_relationship',
+    label: 'Relationship to Applicant *',
+    x: col2X,
+    y: p2Y,
+    width: halfW
+  });
+
+  p2Y -= fieldStepY;
+  addEditableField(page2, {
+    fieldName: 'guar_phone',
+    label: 'Guarantor Phone Number *',
+    x: col1X,
+    y: p2Y,
+    width: halfW
+  });
+  addEditableField(page2, {
+    fieldName: 'guar_ghanaCard',
+    label: 'Guarantor Ghana Card Number *',
+    x: col2X,
+    y: p2Y,
+    width: halfW
+  });
+
+  p2Y -= fieldStepY;
+  addEditableField(page2, {
+    fieldName: 'guar_occupation',
+    label: 'Guarantor Occupation / Employer',
+    x: col1X,
+    y: p2Y,
+    width: halfW
+  });
+  addEditableField(page2, {
+    fieldName: 'guar_address',
+    label: 'Guarantor Residential / Work Address',
+    x: col2X,
+    y: p2Y,
+    width: halfW
+  });
+
+  // Guarantor Signature Lines
+  p2Y -= 36;
+  page2.drawLine({
+    start: { x: col1X, y: p2Y },
+    end: { x: col1X + halfW, y: p2Y },
+    thickness: 0.9,
+    color: cTextDark
+  });
+  page2.drawText('Guarantor Signature & Date', {
+    x: col1X,
+    y: p2Y - 11,
+    size: 7.5,
+    font: fontRegular,
+    color: cTextMuted
+  });
+
+  page2.drawLine({
+    start: { x: col2X, y: p2Y },
+    end: { x: col2X + halfW, y: p2Y },
+    thickness: 0.9,
+    color: cTextDark
+  });
+  page2.drawText('Guarantor Witness / ID Verified By', {
+    x: col2X,
+    y: p2Y - 11,
+    size: 7.5,
+    font: fontRegular,
+    color: cTextMuted
+  });
+
+  // Section F: Applicant Declaration & Signatures
+  p2Y -= 26;
+  p2Y = drawSectionHeader(page2, p2Y, 'SECTION F: APPLICANT DECLARATION & SIGNATURES');
+
+  p2Y -= 16;
+  const cb1 = form.createCheckBox('decl_accurateInfo');
+  cb1.addToPage(page2, {
+    x: margin,
+    y: p2Y,
+    width: 11,
+    height: 11,
+    borderColor: cTextDark,
+    borderWidth: 0.9
+  });
+  page2.drawText(
+    'I declare that all information provided in this form is accurate and complete to the best of my knowledge.',
+    {
+      x: margin + 17,
+      y: p2Y + 2,
+      size: 7.8,
+      font: fontRegular,
+      color: cTextDark
+    }
+  );
+
+  p2Y -= 18;
+  const cb2 = form.createCheckBox('decl_termsAccepted');
+  cb2.addToPage(page2, {
+    x: margin,
+    y: p2Y,
+    width: 11,
+    height: 11,
+    borderColor: cTextDark,
+    borderWidth: 0.9
+  });
+  page2.drawText(
+    'I accept Power Capital loan terms (subject to 5 working days before disbursement) and verification checks.',
+    {
+      x: margin + 17,
+      y: p2Y + 2,
+      size: 7.8,
+      font: fontRegular,
+      color: cTextDark
+    }
+  );
+
+  p2Y -= 26;
+  addEditableField(page2, {
+    fieldName: 'decl_applicantTypedName',
+    label: 'Applicant Typed Full Name / Digital Sign-Off',
+    x: col1X,
+    y: p2Y,
+    width: halfW,
+    initialValue: personal?.fullName || ''
+  });
+  addEditableField(page2, {
+    fieldName: 'decl_dateSigned',
+    label: 'Date Signed (DD/MM/YYYY)',
+    x: col2X,
+    y: p2Y,
+    width: halfW,
+    initialValue: generatedDate
+  });
+
+  p2Y -= 38;
+  page2.drawLine({
+    start: { x: col1X, y: p2Y },
+    end: { x: col1X + halfW, y: p2Y },
+    thickness: 0.9,
+    color: cTextDark
+  });
+  page2.drawText('Applicant Signature & Date', {
+    x: col1X,
+    y: p2Y - 11,
+    size: 7.5,
+    font: fontRegular,
+    color: cTextMuted
+  });
+
+  page2.drawLine({
+    start: { x: col2X, y: p2Y },
+    end: { x: col2X + halfW, y: p2Y },
+    thickness: 0.9,
+    color: cTextDark
+  });
+  page2.drawText('Power Capital Credit Officer Verification & Stamp', {
+    x: col2X,
+    y: p2Y - 11,
+    size: 7.5,
+    font: fontRegular,
+    color: cTextMuted
+  });
+
+  page2.drawText(
+    `POWER CAPITAL — Building Wealth with Trust   |   Hardcopy Form Ref: ${referenceNumber || 'EDITABLE-PDF'}   |   Page 2 of 2`,
+    {
+      x: margin,
+      y: margin + 2,
+      size: 7.5,
+      font: fontRegular,
+      color: cTextMuted
+    }
+  );
+
+  const pdfBytes = await pdfDoc.save();
+  return new Blob([pdfBytes], { type: 'application/pdf' });
+}
+
+async function downloadHardcopyFormFile({ personal, products, referenceNumber = '' }) {
+  const safeRef = (referenceNumber || personal?.fullName || 'Editable-Form')
+    .toString()
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '-');
+
+  try {
+    const pdfBlob = await generateEditableHardcopyPdfBlob({
+      personal,
+      products,
+      referenceNumber
+    });
+    const url = URL.createObjectURL(pdfBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Power-Capital-Loan-Form-${safeRef}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  } catch (err) {
+    console.error('Editable PDF generation fallback:', err);
+    openPrintableHardcopyForm({ personal, products, referenceNumber });
   }
 }
 
@@ -1106,12 +1950,13 @@ function buildApplicantSubmissionEmail(application) {
     `Requested Amount: ${amount}`,
     `Repayment Period: ${tenor}`,
     `Submitted Date: ${submitted}`,
-    `Current Status: ${application.status}`
+    `Current Status: ${application.status}`,
+    `Please note: Your loan application is subject to 5 working days before disbursement.`
   ].join('\n');
 
   const bodyHtml = `
     <p style="margin:0 0 14px;">Hello <strong>${escapeHtml(name)}</strong>,</p>
-    <p style="margin:0 0 16px;">Thank you for submitting your loan application with <strong>POWER CAPITAL</strong>. We have logged your request and queued it for review.</p>
+    <p style="margin:0 0 16px;">Thank you for submitting your loan application with <strong>POWER CAPITAL</strong>. We have logged your request and queued it for review. Please note that your loan application is subject to <strong>5 working days before disbursement</strong>.</p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="8" style="background:#FFFDF5;border:1px solid #E5C158;border-radius:8px;margin-bottom:16px;font-size:13px;">
       <tr><td><strong>Reference Number:</strong></td><td align="right"><strong>${escapeHtml(ref)}</strong></td></tr>
       <tr><td><strong>Loan Facility:</strong></td><td align="right">${escapeHtml(loanType)}</td></tr>
@@ -1119,6 +1964,7 @@ function buildApplicantSubmissionEmail(application) {
       <tr><td><strong>Repayment Period:</strong></td><td align="right">${escapeHtml(tenor)}</td></tr>
       <tr><td><strong>Submitted Date:</strong></td><td align="right">${escapeHtml(submitted)}</td></tr>
       <tr><td><strong>Status:</strong></td><td align="right">${escapeHtml(application.status)}</td></tr>
+      <tr><td><strong>Processing Timeline:</strong></td><td align="right"><strong>Subject to 5 working days before disbursement</strong></td></tr>
     </table>
     <p style="margin:0;">You can track your application anytime using reference <strong>${escapeHtml(ref)}</strong> in the Track Loan portal.</p>
   `;
@@ -1240,10 +2086,10 @@ function PowerCapitalLogo({ size = 'md', showTagline = true }) {
 // ============================================================================
 
 export default function App() {
-  const [activePage, setActivePage] = useState('home');
+  const [activePage, setActivePage] = useAppState('home');
 
   // Loan products state
-  const [products, setProducts] = useState(() => {
+  const [products, setProducts] = useAppState(() => {
     try {
       const saved = localStorage.getItem('pc_products_v1');
       if (saved) {
@@ -1255,7 +2101,7 @@ export default function App() {
   });
 
   // Staff accounts state
-  const [staffMembers, setStaffMembers] = useState(() => {
+  const [staffMembers, setStaffMembers] = useAppState(() => {
     try {
       const saved = localStorage.getItem('pc_staff_v1');
       if (saved) {
@@ -1267,7 +2113,7 @@ export default function App() {
   });
 
   // Applications state
-  const [applications, setApplications] = useState(() => {
+  const [applications, setApplications] = useAppState(() => {
     try {
       const saved = localStorage.getItem('pc_applications_v1');
       if (saved) {
@@ -1279,7 +2125,7 @@ export default function App() {
   });
 
   // Audit logs state
-  const [auditLogs, setAuditLogs] = useState(() => {
+  const [auditLogs, setAuditLogs] = useAppState(() => {
     try {
       const saved = localStorage.getItem('pc_audit_logs_v1');
       if (saved) {
@@ -1291,7 +2137,7 @@ export default function App() {
   });
 
   // Company & Gateway settings state
-  const [companySettings, setCompanySettings] = useState(() => {
+  const [companySettings, setCompanySettings] = useAppState(() => {
     const defaultSettings = {
       companyName: 'POWER CAPITAL',
       tagline: 'Building Wealth with Trust',
@@ -1329,20 +2175,20 @@ export default function App() {
   });
 
   // Cloud sync state
-  const [cloudSyncStatus, setCloudSyncStatus] = useState(
+  const [cloudSyncStatus, setCloudSyncStatus] = useAppState(
     isSupabaseConfigured() ? 'idle' : 'unconfigured'
   );
-  const [cloudSyncError, setCloudSyncError] = useState('');
-  const [lastSyncedAt, setLastSyncedAt] = useState('');
+  const [cloudSyncError, setCloudSyncError] = useAppState('');
+  const [lastSyncedAt, setLastSyncedAt] = useAppState('');
 
   // Estimator state
-  const [estProductId, setEstProductId] = useState(INITIAL_PRODUCTS[0].id);
-  const [estAmount, setEstAmount] = useState(2000);
-  const [estMonths, setEstMonths] = useState(3);
+  const [estProductId, setEstProductId] = useAppState(INITIAL_PRODUCTS[0].id);
+  const [estAmount, setEstAmount] = useAppState(2000);
+  const [estMonths, setEstMonths] = useAppState(3);
 
   // Application wizard state
-  const [wizardStep, setWizardStep] = useState(1);
-  const [formPersonal, setFormPersonal] = useState({
+  const [wizardStep, setWizardStep] = useAppState(1);
+  const [formPersonal, setFormPersonal] = useAppState({
     fullName: '',
     dob: '',
     gender: 'Female',
@@ -1355,7 +2201,7 @@ export default function App() {
     town: '',
     maritalStatus: 'Single'
   });
-  const [formEmployment, setFormEmployment] = useState({
+  const [formEmployment, setFormEmployment] = useAppState({
     status: 'Salaried Employee',
     employerName: '',
     occupation: '',
@@ -1363,14 +2209,14 @@ export default function App() {
     monthlyExpenses: '',
     yearsInRole: ''
   });
-  const [formLoan, setFormLoan] = useState({
+  const [formLoan, setFormLoan] = useAppState({
     productId: INITIAL_PRODUCTS[0].id,
     amount: 2000,
     purpose: 'Business expansion',
     repaymentPeriod: 3,
     repaymentFrequency: 'Monthly'
   });
-  const [formDisbursement, setFormDisbursement] = useState({
+  const [formDisbursement, setFormDisbursement] = useAppState({
     method: 'Mobile Money',
     momoNetwork: 'MTN Mobile Money',
     momoNumber: '',
@@ -1378,7 +2224,7 @@ export default function App() {
     bankAccountName: '',
     bankAccountNumber: ''
   });
-  const [formGuarantor, setFormGuarantor] = useState({
+  const [formGuarantor, setFormGuarantor] = useAppState({
     fullName: '',
     relationship: 'Family Member',
     phone: '',
@@ -1386,97 +2232,97 @@ export default function App() {
     occupation: '',
     address: ''
   });
-  const [formDeclarations, setFormDeclarations] = useState({
+  const [formDeclarations, setFormDeclarations] = useAppState({
     accurateInfo: false,
     termsAccepted: false,
     noGuaranteeUnderstood: false
   });
-  const [formErrors, setFormErrors] = useState([]);
-  const [isSubmittingApp, setIsSubmittingApp] = useState(false);
-  const [submittedRecord, setSubmittedRecord] = useState(null);
+  const [formErrors, setFormErrors] = useAppState([]);
+  const [isSubmittingApp, setIsSubmittingApp] = useAppState(false);
+  const [submittedRecord, setSubmittedRecord] = useAppState(null);
 
   // Track Loan state
-  const [trackQuery, setTrackQuery] = useState('');
-  const [trackResult, setTrackResult] = useState(null);
-  const [trackSearched, setTrackSearched] = useState(false);
+  const [trackQuery, setTrackQuery] = useAppState('');
+  const [trackResult, setTrackResult] = useAppState(null);
+  const [trackSearched, setTrackSearched] = useAppState(false);
 
   // Staff portal state
-  const [loggedInStaff, setLoggedInStaff] = useState(null);
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [loginError, setLoginError] = useState('');
-  const [staffTab, setStaffTab] = useState('applications');
-  const [searchFilter, setSearchFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [selectedAppId, setSelectedAppId] = useState(INITIAL_APPLICATIONS[0]?.id || null);
+  const [loggedInStaff, setLoggedInStaff] = useAppState(null);
+  const [loginEmail, setLoginEmail] = useAppState('');
+  const [loginPassword, setLoginPassword] = useAppState('');
+  const [showPassword, setShowPassword] = useAppState(false);
+  const [loginError, setLoginError] = useAppState('');
+  const [staffTab, setStaffTab] = useAppState('applications');
+  const [searchFilter, setSearchFilter] = useAppState('');
+  const [statusFilter, setStatusFilter] = useAppState('ALL');
+  const [selectedAppId, setSelectedAppId] = useAppState(INITIAL_APPLICATIONS[0]?.id || null);
 
   // Applicant review & messaging controls
-  const [nextStatusDraft, setNextStatusDraft] = useState('Under Review');
-  const [statusNoteDraft, setStatusNoteDraft] = useState('');
-  const [internalNoteDraft, setInternalNoteDraft] = useState('');
-  const [smsCustomDraft, setSmsCustomDraft] = useState('');
-  const [appActionBanner, setAppActionBanner] = useState('');
-  const [isSendingSms, setIsSendingSms] = useState(false);
-  const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
-  const [smsTestStatus, setSmsTestStatus] = useState(null);
-  const [whatsappTestStatus, setWhatsappTestStatus] = useState(null);
-  const [emailTestStatus, setEmailTestStatus] = useState(null);
+  const [nextStatusDraft, setNextStatusDraft] = useAppState('Under Review');
+  const [statusNoteDraft, setStatusNoteDraft] = useAppState('');
+  const [internalNoteDraft, setInternalNoteDraft] = useAppState('');
+  const [smsCustomDraft, setSmsCustomDraft] = useAppState('');
+  const [appActionBanner, setAppActionBanner] = useAppState('');
+  const [isSendingSms, setIsSendingSms] = useAppState(false);
+  const [isSendingWhatsApp, setIsSendingWhatsApp] = useAppState(false);
+  const [smsTestStatus, setSmsTestStatus] = useAppState(null);
+  const [whatsappTestStatus, setWhatsappTestStatus] = useAppState(null);
+  const [emailTestStatus, setEmailTestStatus] = useAppState(null);
 
   // Repayment ledger draft state
-  const [isLedgerOpen, setIsLedgerOpen] = useState(false);
-  const [ledgerAmountPaidDraft, setLedgerAmountPaidDraft] = useState('0');
-  const [ledgerDeadlineDraft, setLedgerDeadlineDraft] = useState('');
-  const [ledgerFullPaymentDone, setLedgerFullPaymentDone] = useState(false);
-  const [ledgerPaymentMethodDraft, setLedgerPaymentMethodDraft] = useState('Mobile Money');
-  const [ledgerMomoNetworkDraft, setLedgerMomoNetworkDraft] = useState('MTN Mobile Money');
-  const [ledgerMomoNumberDraft, setLedgerMomoNumberDraft] = useState('');
-  const [ledgerBankNameDraft, setLedgerBankNameDraft] = useState('');
-  const [ledgerBankAccountNameDraft, setLedgerBankAccountNameDraft] = useState('');
-  const [ledgerBankAccountNumberDraft, setLedgerBankAccountNumberDraft] = useState('');
-  const [ledgerPaymentDateDraft, setLedgerPaymentDateDraft] = useState('');
-  const [ledgerTransactionRefDraft, setLedgerTransactionRefDraft] = useState('');
+  const [isLedgerOpen, setIsLedgerOpen] = useAppState(false);
+  const [ledgerAmountPaidDraft, setLedgerAmountPaidDraft] = useAppState('0');
+  const [ledgerDeadlineDraft, setLedgerDeadlineDraft] = useAppState('');
+  const [ledgerFullPaymentDone, setLedgerFullPaymentDone] = useAppState(false);
+  const [ledgerPaymentMethodDraft, setLedgerPaymentMethodDraft] = useAppState('Mobile Money');
+  const [ledgerMomoNetworkDraft, setLedgerMomoNetworkDraft] = useAppState('MTN Mobile Money');
+  const [ledgerMomoNumberDraft, setLedgerMomoNumberDraft] = useAppState('');
+  const [ledgerBankNameDraft, setLedgerBankNameDraft] = useAppState('');
+  const [ledgerBankAccountNameDraft, setLedgerBankAccountNameDraft] = useAppState('');
+  const [ledgerBankAccountNumberDraft, setLedgerBankAccountNumberDraft] = useAppState('');
+  const [ledgerPaymentDateDraft, setLedgerPaymentDateDraft] = useAppState('');
+  const [ledgerTransactionRefDraft, setLedgerTransactionRefDraft] = useAppState('');
 
   // Add staff form state
-  const [newStaffName, setNewStaffName] = useState('');
-  const [newStaffEmail, setNewStaffEmail] = useState('');
-  const [newStaffPassword, setNewStaffPassword] = useState('');
-  const [newStaffRole, setNewStaffRole] = useState('Credit Officer');
-  const [staffMgmtBanner, setStaffMgmtBanner] = useState('');
-  const [pendingDeleteConfirm, setPendingDeleteConfirm] = useState(null);
+  const [newStaffName, setNewStaffName] = useAppState('');
+  const [newStaffEmail, setNewStaffEmail] = useAppState('');
+  const [newStaffPassword, setNewStaffPassword] = useAppState('');
+  const [newStaffRole, setNewStaffRole] = useAppState('Credit Officer');
+  const [staffMgmtBanner, setStaffMgmtBanner] = useAppState('');
+  const [pendingDeleteConfirm, setPendingDeleteConfirm] = useAppState(null);
 
   // Persist local copies
-  useEffect(() => {
+  useAppEffect(() => {
     try {
       localStorage.setItem('pc_products_v1', JSON.stringify(products));
     } catch {}
   }, [products]);
 
-  useEffect(() => {
+  useAppEffect(() => {
     try {
       localStorage.setItem('pc_staff_v1', JSON.stringify(staffMembers));
     } catch {}
   }, [staffMembers]);
 
-  useEffect(() => {
+  useAppEffect(() => {
     try {
       localStorage.setItem('pc_applications_v1', JSON.stringify(applications));
     } catch {}
   }, [applications]);
 
-  useEffect(() => {
+  useAppEffect(() => {
     try {
       localStorage.setItem('pc_audit_logs_v1', JSON.stringify(auditLogs));
     } catch {}
   }, [auditLogs]);
 
-  useEffect(() => {
+  useAppEffect(() => {
     try {
       localStorage.setItem('pc_settings_v1', JSON.stringify(companySettings));
     } catch {}
   }, [companySettings]);
 
-  const appendAuditLog = useCallback((actor, action, target, details) => {
+  const appendAuditLog = useAppCallback((actor, action, target, details) => {
     const entry = {
       id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp: new Date().toISOString(),
@@ -1488,7 +2334,7 @@ export default function App() {
     setAuditLogs(prev => [entry, ...prev]);
   }, []);
 
-  const syncWithCloud = useCallback(async () => {
+  const syncWithCloud = useAppCallback(async () => {
     if (!isSupabaseConfigured()) {
       setCloudSyncStatus('unconfigured');
       return;
@@ -1520,28 +2366,31 @@ export default function App() {
     }
   }, [selectedAppId]);
 
-  useEffect(() => {
+  useAppEffect(() => {
     if (isSupabaseConfigured()) {
       syncWithCloud();
     }
   }, [syncWithCloud]);
 
   // Estimator calculations
-  const selectedEstProduct = useMemo(
+  const selectedEstProduct = useAppMemo(
     () => products.find(p => p.id === estProductId) || products[0],
     [products, estProductId]
   );
 
-  useEffect(() => {
+  useAppEffect(() => {
     if (!selectedEstProduct) return;
     setEstAmount(prev => {
-      const clamped = Math.min(Math.max(Number(prev) || selectedEstProduct.minAmount, selectedEstProduct.minAmount), selectedEstProduct.maxAmount);
+      const clamped = Math.min(
+        Math.max(Number(prev) || selectedEstProduct.minAmount, selectedEstProduct.minAmount),
+        selectedEstProduct.maxAmount
+      );
       return clamped;
     });
     setEstMonths(3);
   }, [selectedEstProduct]);
 
-  const estimateSummary = useMemo(() => {
+  const estimateSummary = useAppMemo(() => {
     const principal = Number(estAmount) || 0;
     const months = Number(estMonths) || 3;
     const ratePct = Number(selectedEstProduct?.monthlyRate ?? 5);
@@ -1563,12 +2412,12 @@ export default function App() {
   }, [estAmount, estMonths, selectedEstProduct]);
 
   // Selected application in Staff Portal
-  const selectedApplication = useMemo(
+  const selectedApplication = useAppMemo(
     () => applications.find(a => a.id === selectedAppId) || applications[0] || null,
     [applications, selectedAppId]
   );
 
-  useEffect(() => {
+  useAppEffect(() => {
     if (!selectedApplication) return;
     setNextStatusDraft(selectedApplication.status || 'Under Review');
     setStatusNoteDraft('');
@@ -1588,7 +2437,7 @@ export default function App() {
     setLedgerTransactionRefDraft(ledger.transactionRef || '');
   }, [selectedApplication]);
 
-  const filteredApplications = useMemo(() => {
+  const filteredApplications = useAppMemo(() => {
     return applications.filter(app => {
       if (app.archived) return false;
       if (statusFilter !== 'ALL' && app.status !== statusFilter) return false;
@@ -1671,7 +2520,8 @@ export default function App() {
       updatedAt: nowIso,
       status: 'Application Received',
       assignedOfficer: 'Abigail Engsaar',
-      publicNote: 'Application received online and queued for initial verification.',
+      publicNote:
+        'Application received online and queued for initial verification. Please note that your loan application is subject to 5 working days before disbursement.',
       archived: false,
       emailDeliveries: [],
       smsDeliveries: [],
@@ -1772,10 +2622,7 @@ export default function App() {
     const smsLogs = [];
     if (companySettings.autoSendStatusSms && companySettings.smsGatewayUrl) {
       const targetPhone = formPersonal.phone || formPersonal.whatsapp;
-      const welcomeSmsText = buildApplicantDirectMessage(
-        newApplication,
-        'Application received and queued for review.'
-      );
+      const welcomeSmsText = buildApplicantDirectMessage(newApplication);
       try {
         const smsRes = await dispatchAutomaticSms({
           endpointUrl: companySettings.smsGatewayUrl,
@@ -1811,10 +2658,7 @@ export default function App() {
     const whatsappLogs = [];
     if (companySettings.autoSendStatusWhatsApp && companySettings.whatsappGatewayUrl) {
       const targetPhone = formPersonal.whatsapp || formPersonal.phone;
-      const welcomeWhatsAppText = buildApplicantDirectMessage(
-        newApplication,
-        'Application received and queued for review.'
-      );
+      const welcomeWhatsAppText = buildApplicantDirectMessage(newApplication);
       try {
         const waRes = await dispatchAutomaticWhatsApp({
           endpointUrl: companySettings.whatsappGatewayUrl,
@@ -2047,7 +2891,7 @@ export default function App() {
   const handleSendAutomaticSmsToApplicant = async () => {
     if (!selectedApplication || !loggedInStaff) return;
     if (!companySettings.smsGatewayUrl) {
-      setAppActionBanner('Configure your Automatic SMS Gateway URL in System & Email Config first.');
+      setAppActionBanner('Configure your Automatic SMS Gateway URL in System & Gateway Config first.');
       setTimeout(() => setAppActionBanner(''), 5000);
       return;
     }
@@ -2116,7 +2960,7 @@ export default function App() {
   const handleSendAutomaticWhatsAppToApplicant = async () => {
     if (!selectedApplication || !loggedInStaff) return;
     if (!companySettings.whatsappGatewayUrl) {
-      setAppActionBanner('Configure your Automatic WhatsApp Gateway URL in System & Email Config first.');
+      setAppActionBanner('Configure your Automatic WhatsApp Gateway URL in System & Gateway Config first.');
       setTimeout(() => setAppActionBanner(''), 5000);
       return;
     }
@@ -2525,7 +3369,7 @@ export default function App() {
                     className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 text-zinc-200 font-semibold text-xs sm:text-sm transition"
                   >
                     <Download className="w-4 h-4 text-[#D4AF37]" />
-                    Download Hardcopy Form
+                    Download Hardcopy Form (PDF)
                   </button>
                 </div>
               </div>
@@ -2669,6 +3513,8 @@ export default function App() {
                 </div>
                 <p className="text-sm text-zinc-600">
                   Save your reference number below to track your application status at any time.
+                  Please note that your loan application is subject to{' '}
+                  <strong>5 working days before disbursement</strong>.
                 </p>
                 <div className="rounded-xl bg-amber-50 border border-[#D4AF37] p-4 flex flex-wrap items-center justify-between gap-4">
                   <div>
@@ -2698,7 +3544,7 @@ export default function App() {
                   </button>
                   <button
                     onClick={() =>
-                      openPrintableHardcopyForm({
+                      downloadHardcopyFormFile({
                         personal: submittedRecord.personal,
                         products,
                         referenceNumber: submittedRecord.referenceNumber
@@ -2706,7 +3552,7 @@ export default function App() {
                     }
                     className="px-4 py-2.5 rounded-xl bg-zinc-900 text-white font-bold text-xs"
                   >
-                    Print Application Form
+                    Download Editable PDF Form
                   </button>
                   <button
                     onClick={() => {
@@ -3156,7 +4002,10 @@ export default function App() {
                         }
                         className="mt-0.5 accent-[#D4AF37]"
                       />
-                      <span>I accept the Power Capital loan terms and verification process.</span>
+                      <span>
+                        I accept the Power Capital loan terms (subject to 5 working days before
+                        disbursement) and verification process.
+                      </span>
                     </label>
                     <label className="flex items-start gap-2.5 cursor-pointer">
                       <input
@@ -3250,7 +4099,7 @@ export default function App() {
 
             {trackSearched && !trackResult && (
               <div className="rounded-2xl bg-white text-zinc-700 border border-zinc-300 p-6 text-xs">
-                No matching application found for "{trackQuery}".
+                No matching application found for &quot;{trackQuery}&quot;.
               </div>
             )}
 
