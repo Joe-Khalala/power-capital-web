@@ -143,6 +143,13 @@ const Download = makeIcon([
 const Cloud = makeIcon([
   <path key="p" d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
 ]);
+const Share2 = makeIcon([
+  <circle key="c1" cx="18" cy="5" r="3" />,
+  <circle key="c2" cx="6" cy="12" r="3" />,
+  <circle key="c3" cx="18" cy="19" r="3" />,
+  <line key="l1" x1="8.59" x2="15.42" y1="13.51" y2="17.49" />,
+  <line key="l2" x1="15.41" x2="8.59" y1="6.51" y2="10.49" />
+]);
 
 // ============================================================================
 // 0. SUPABASE SHARED CLOUD DATABASE CONFIGURATION (CROSS-DEVICE SYNC)
@@ -2185,6 +2192,7 @@ export default function App() {
   const [estProductId, setEstProductId] = useAppState(INITIAL_PRODUCTS[0].id);
   const [estAmount, setEstAmount] = useAppState(2000);
   const [estMonths, setEstMonths] = useAppState(3);
+  const [shareFeedback, setShareFeedback] = useAppState('');
 
   // Application wizard state
   const [wizardStep, setWizardStep] = useAppState(1);
@@ -3285,6 +3293,66 @@ export default function App() {
     }
   };
 
+  // One-click cross-device Share handler (mobile/tablet Web Share API + PC/laptop clipboard fallback)
+  const handleShareWebsite = async () => {
+    const shareUrl =
+      typeof window !== 'undefined' && window.location?.href
+        ? window.location.href
+        : 'https://power-capital-web.vercel.app';
+    const shareTitle = `${companySettings.companyName || 'POWER CAPITAL'} — ${
+      companySettings.tagline || 'Building Wealth with Trust'
+    }`;
+    const shareText =
+      'Apply for fast, transparent personal, business, salary, SME, or emergency loans with Power Capital.';
+
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: shareUrl
+        });
+        setShareFeedback('Shared successfully!');
+        setTimeout(() => setShareFeedback(''), 3500);
+        return;
+      }
+    } catch (err) {
+      // If user cancels the native share sheet, do not show an error banner
+      if (err?.name === 'AbortError') return;
+    }
+
+    // Fallback for desktop PCs/laptops or browsers without navigator.share: copy link to clipboard
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(shareUrl);
+        setShareFeedback('Link copied! Ready to paste & share.');
+        setTimeout(() => setShareFeedback(''), 3500);
+        return;
+      }
+    } catch {}
+
+    // Legacy textarea fallback for older browsers
+    try {
+      const tempInput = document.createElement('textarea');
+      tempInput.value = shareUrl;
+      tempInput.setAttribute('readonly', '');
+      tempInput.style.position = 'fixed';
+      tempInput.style.opacity = '0';
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempInput);
+      setShareFeedback('Link copied! Ready to paste & share.');
+    } catch {
+      setShareFeedback(`Share link: ${shareUrl}`);
+    }
+    setTimeout(() => setShareFeedback(''), 4000);
+  };
+
   return (
     <div className="min-h-screen bg-[#070707] text-zinc-100 flex flex-col">
       {/* Top Navigation Bar */}
@@ -3371,7 +3439,25 @@ export default function App() {
                     <Download className="w-4 h-4 text-[#D4AF37]" />
                     Download Hardcopy Form (PDF)
                   </button>
+                  <button
+                    type="button"
+                    onClick={handleShareWebsite}
+                    aria-label="Share Power Capital website"
+                    className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-[#D4AF37]/50 text-[#F5D77F] font-bold text-xs sm:text-sm transition cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4 text-[#D4AF37]" />
+                    Share
+                  </button>
                 </div>
+                {shareFeedback && (
+                  <div
+                    role="status"
+                    className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold"
+                  >
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>{shareFeedback}</span>
+                  </div>
+                )}
               </div>
 
               <div className="lg:col-span-5 space-y-4">
